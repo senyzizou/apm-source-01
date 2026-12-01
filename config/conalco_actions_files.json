@@ -214,7 +214,7 @@
     },
     {
       "path": "tests/testthat/test-consolidation.R",
-      "sha256": "f2f62192f84472d8572a062ac6bda9e96f3132eb28514ff594b2b016386ba048"
+      "sha256": "f1326d92e38e809084f9bcff42bab02329be5adca9ad4376c43a79d56e2324c6"
     }
   ]
 }
