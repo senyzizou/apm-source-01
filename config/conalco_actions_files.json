@@ -14,7 +14,7 @@
     },
     {
       "path": ".github/workflows/conalco_daily.yml",
-      "sha256": "6657853c396ff013b50065706887f63463cc77f799b3e1d34acee9e0a79ae5e7"
+      "sha256": "65d03661c1eb6e9117a344b90a2737d311ea04dfee448c9658f9bc30cee8064d"
     },
     {
       "path": ".gitignore",
@@ -38,7 +38,7 @@
     },
     {
       "path": "R/conalco_actions.R",
-      "sha256": "fa934cf3f7c0a9e0776b846f466963bef71ee0bb721b23844cb842fd489edfb7"
+      "sha256": "3ea9d34e5f323553b5e070e0ac21d9b6a6a89972e0d4e3c6a1765081c1430379"
     },
     {
       "path": "R/conalco_daily.R",
@@ -78,7 +78,7 @@
     },
     {
       "path": "R/storage_transport.R",
-      "sha256": "96bf2f152e566f3c3ca87f980b8c9eda1f0f15f9217677ce0b8cb9d6301ae7f1"
+      "sha256": "3dff8ca7ac6819e4620b23716c42f0eb39448683453c3d865a991bb18889bc26"
     },
     {
       "path": "R/utils.R",
@@ -134,7 +134,7 @@
     },
     {
       "path": "scripts/conalco_actions.R",
-      "sha256": "91a00ebc9177ea64a3add57b708934b4d3accdcceceb89c7e5f8bfe6599373c9"
+      "sha256": "db7bbba6b1dc636600fef4db98dad25377826d8edd5ac8e1bf9602ae5c7f57e5"
     },
     {
       "path": "scripts/conalco_versioned.R",
@@ -198,7 +198,7 @@
     },
     {
       "path": "tests/testthat/test-conalco-public-security.R",
-      "sha256": "22a17ba7f1dd14c8eec7af1ed63e32f6592667ee06f4badf495082b71eaab01b"
+      "sha256": "4f100f6cc2599aba95755d8432288090d1585c855c6e1bab8ddd64855fc13e82"
     },
     {
       "path": "tests/testthat/test-conalco-reference.R",

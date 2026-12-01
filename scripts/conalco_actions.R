@@ -36,8 +36,7 @@ actions_check_deployment()
 privileged = length(args) == 1L && args %in% c('--preflight', '--full',
   '--recover', '--retain-attempt')
 if (privileged && (!identical(Sys.getenv('GITHUB_ACTIONS'), 'true') ||
-    !identical(Sys.getenv('GITHUB_REPOSITORY'),
-      'senyzizou/conalco-price-monitoring') ||
+    !conalco_is_canonical_repository() ||
     !identical(Sys.getenv('GITHUB_REF'), 'refs/heads/main') ||
     !Sys.getenv('GITHUB_EVENT_NAME') %in% c('workflow_dispatch', 'schedule')))
   stop('Privileged operations require the canonical GitHub main workflow')

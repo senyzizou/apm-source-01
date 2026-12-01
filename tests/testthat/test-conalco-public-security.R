@@ -14,6 +14,7 @@
 # <-----------------------------------------------------------------------------
 
 test_that('public publication rejects archive paths and embedded credentials', {
+  local_envvar(c(GITHUB_ACTIONS = NA_character_))
   local_dir(versioned_test_workspace())
   conalco_init_versioned('store', initial_empty = T)
   versioned_test_ingest('store', versioned_test_rows())
@@ -71,19 +72,46 @@ test_that('historical package verification survives changed runtime code', {
 })
 
 test_that('public commits reject other repositories before any Git command', {
+  source(file.path(APM_ROOT, 'R', 'conalco_daily.R'), local = T)
+  source(file.path(APM_ROOT, 'R', 'conalco_actions.R'), local = T)
   local_envvar(c(GITHUB_ACTIONS = 'true', GITHUB_REF = 'refs/heads/main',
-    GITHUB_REPOSITORY = 'untrusted/fork', APM_PRIVATE_REPOSITORY = 'false'))
+    GITHUB_REPOSITORY_OWNER = 'senyzizou', GITHUB_REPOSITORY_ID = '123',
+    APM_PRIVATE_REPOSITORY = 'false'))
   local_options(apm.conalco.storage = list(github_publication = 'versioned'))
   expect_error(actions_commit_publication(\(...) stop('Git must not run')),
     'canonical repository')
 })
 
-test_that('schedule publication requires the canonical main context', {
+test_that('GitHub publication accepts either name with the canonical ID', {
   local_envvar(c(GITHUB_ACTIONS = 'true', GITHUB_REF = 'refs/heads/main',
-    GITHUB_REPOSITORY = 'senyzizou/conalco-price-monitoring'))
-  expect_true(conalco_manual_gate('publish', 'schedule'))
-  local_envvar(GITHUB_REPOSITORY = 'untrusted/fork')
-  expect_error(conalco_manual_gate('publish', 'schedule'), 'manual')
+    GITHUB_REPOSITORY_OWNER = 'senyzizou',
+    GITHUB_REPOSITORY_ID = '1473329652'))
+  for (repository in c('senyzizou/conalco-price-monitoring',
+      'senyzizou/apm-source-01')) {
+    for (event in c('schedule', 'workflow_dispatch')) {
+      context = c(GITHUB_REPOSITORY = repository, GITHUB_EVENT_NAME = event)
+      with_envvar(context, {
+        expect_true(conalco_manual_gate('publish', event))
+        expect_error(conalco_manual_gate('full', event), 'manual')
+        expect_error(conalco_manual_gate('publish', 'local_test', offline = T),
+          'manual')
+        for (invalid in list(c(GITHUB_REPOSITORY_ID = '123'),
+            c(GITHUB_REPOSITORY_ID = '1473329652x'),
+            c(GITHUB_REPOSITORY_ID = NA_character_),
+            c(GITHUB_REPOSITORY_OWNER = 'untrusted'),
+            c(GITHUB_REF = 'refs/heads/other'),
+            c(GITHUB_EVENT_NAME = 'push'))) {
+          with_envvar(invalid,
+            expect_error(conalco_manual_gate('publish', event), 'manual'))
+        }
+      })
+    }
+  }
+  with_envvar(c(GITHUB_EVENT_NAME = 'push'),
+    expect_error(conalco_manual_gate('publish', 'push'), 'manual'))
+})
+
+test_that('Conalco keeps its Berlin schedule', {
   workflow = readLines(file.path(APM_ROOT,
     '.github/workflows/conalco_daily.yml'))
   schedule = which(workflow == '  schedule:')

@@ -329,14 +329,21 @@ storage_archive_members = \(path, roots, allowed_paths = NULL) {
 # 3) EXPLICIT MANUAL PUBLICATION; TRANSPORT IS INJECTABLE
 # <-----------------------------------------------------------------------------
 
-conalco_manual_gate = \(mode, event, offline = FALSE) {
-  scheduled = identical(event, 'schedule') &&
-    identical(Sys.getenv('GITHUB_ACTIONS'), 'true') &&
-    identical(Sys.getenv('GITHUB_REF'), 'refs/heads/main') &&
-    identical(Sys.getenv('GITHUB_REPOSITORY'),
-      'senyzizou/conalco-price-monitoring')
-  permitted = identical(event, 'workflow_dispatch') || scheduled ||
-    (identical(event, 'local_test') && offline)
+conalco_is_canonical_repository = \() {
+  identical(Sys.getenv('GITHUB_REPOSITORY_OWNER'), 'senyzizou') &&
+    identical(Sys.getenv('GITHUB_REPOSITORY_ID'), '1473329652')
+}
+
+conalco_manual_gate = \(mode, event, offline = F) {
+  if (identical(Sys.getenv('GITHUB_ACTIONS'), 'true')) {
+    permitted = conalco_is_canonical_repository() &&
+      identical(Sys.getenv('GITHUB_REF'), 'refs/heads/main') &&
+      identical(event, Sys.getenv('GITHUB_EVENT_NAME')) &&
+      event %in% c('workflow_dispatch', 'schedule')
+  } else {
+    permitted = identical(event, 'workflow_dispatch') ||
+      (identical(event, 'local_test') && offline)
+  }
   if (mode != 'publish' || !permitted)
     stop('Versioned publication requires explicit manual mode=publish')
   invisible(T)
