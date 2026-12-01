@@ -66,8 +66,10 @@ test_that('generic archive primitives restore and verify all payload files', {
 })
 
 test_that('concurrent writers cannot expose duplicate or partial commits', {
-  local_dir(versioned_test_workspace())
-  conalco_init_versioned('store', initial_empty = TRUE)
+  workspace = versioned_test_workspace()
+  defer(unlink(workspace, recursive = T))
+  local_dir(workspace)
+  conalco_init_versioned('store', initial_empty = T)
   x = versioned_test_rows()
   shard = file.path(getwd(), 'SYNTHETIC.csv.gz')
   dedup_write(x, shard)
@@ -77,28 +79,57 @@ test_that('concurrent writers cannot expose duplicate or partial commits', {
   metadata = file.path(getwd(), 'SYNTHETIC.json')
   dedup_json(receipt, metadata)
   store = file.path(getwd(), 'store')
-  child = callr::r_bg(\(project, store, shard, metadata) {
-    source(file.path(project, 'R/storage.R'))
+  lock = file.path(store, '.writer_lock')
+  owner = file.path(lock, 'owner.json')
+  ready = file.path(getwd(), 'writer-ready')
+  release = file.path(getwd(), 'writer-release')
+  child = callr::r_bg(\(project, store, shard, metadata, owner, ready,
+      release) {
+    sys.source(file.path(project, 'R/storage.R'), envir = environment())
     original = dedup_json
     dedup_json = \(x, path) {
-      original(x, path)
-      if (basename(path) == 'owner.json') Sys.sleep(1)
+      result = original(x, path)
+      if (identical(path, owner)) {
+        stopifnot(file.create(ready))
+        deadline = proc.time()[['elapsed']] + 30
+        while (!file.exists(release) && proc.time()[['elapsed']] < deadline)
+          Sys.sleep(0.02)
+        if (!file.exists(release)) stop('Timed out waiting for lock release')
+      }
+      invisible(result)
     }
+    stopifnot(identical(get('dedup_json', envir = environment(dedup_ingest)),
+      dedup_json))
     dedup_ingest(store, shard, metadata)
   }, args = list(project = APM_ROOT, store = store, shard = shard,
-    metadata = metadata), libpath = .libPaths(),
-    system_profile = FALSE, user_profile = FALSE)
-  on.exit(if (child$is_alive()) child$kill(), add = TRUE)
-  for (i in seq_len(200L)) {
-    if (file.exists(file.path(store, '.writer_lock/owner.json'))) break
-    Sys.sleep(.025)
-  }
-  expect_true(file.exists(file.path(store, '.writer_lock/owner.json')))
-  expect_error(dedup_ingest(store, shard, metadata), 'Writer lock')
+    metadata = metadata, owner = owner, ready = ready, release = release),
+    libpath = .libPaths(), system_profile = F, user_profile = F, supervise = T)
+  defer({
+    if (child$is_alive()) child$kill()
+    child$wait(timeout = 5000)
+  })
+  # The child signals only after the actual lock owner file has been written.
+  deadline = proc.time()[['elapsed']] + 10
+  while (!file.exists(ready) && child$is_alive() &&
+      proc.time()[['elapsed']] < deadline) Sys.sleep(0.02)
+  if (!child$is_alive()) child$get_result()
+  stopifnot(file.exists(ready), child$is_alive(),
+    jsonlite::read_json(owner)$pid == child$get_pid())
+  expect_error(dedup_ingest(store, shard, metadata), '^Writer lock exists$')
+  expect_true(child$is_alive())
+  expect_true(file.exists(owner))
+  expect_length(dedup_history(store), 0L)
+  stopifnot(file.create(release))
   child$wait(timeout = 10000)
+  stopifnot(!child$is_alive())
   expect_identical(child$get_result(), 'committed')
+  expect_false(dir.exists(lock))
   expect_identical(dedup_ingest(store, shard, metadata), 'already_committed')
-  expect_length(dedup_history(store), 1L)
+  expect_identical(names(dedup_history(store)), receipt$date)
+  expect_identical(dedup_restore_rows(store, receipt$date, receipt$date), x)
+  expect_length(list.files(file.path(store, 'transactions'),
+    all.files = T, no.. = T), 0L)
+  expect_false(dir.exists(lock))
 })
 
 test_that('explicit snapshot import verifies the whole current local state', {

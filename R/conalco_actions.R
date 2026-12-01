@@ -1280,8 +1280,7 @@ actions_commit_publication = \(git = actions_publication_git) {
       !identical(Sys.getenv('GITHUB_REF'), 'refs/heads/main'))
     stop('Publication commits are restricted to GitHub main')
   if (conalco_storage_mode('github_publication') == 'versioned') {
-    if (!identical(Sys.getenv('GITHUB_REPOSITORY'),
-        'senyzizou/conalco-price-monitoring'))
+    if (!conalco_is_canonical_repository())
       stop('Public publication requires the canonical repository')
     plan = read_json('tmp/actions_publication/versioned_plan.json')
     return(conalco_commit_publication(plan, git,
