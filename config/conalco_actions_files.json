@@ -62,7 +62,7 @@
     },
     {
       "path": "R/refresh_validation.R",
-      "sha256": "70250e85fb46435f0b5fe26546ede90d48d76956b63197aeb368ff74d439b9f0"
+      "sha256": "53c27a658fd9e44e5e2856542c90585869ebf8aa3a2c5a9c143fab84cb6ec549"
     },
     {
       "path": "R/retailers/conalco.R",
@@ -194,7 +194,7 @@
     },
     {
       "path": "tests/testthat/test-conalco-pagination.R",
-      "sha256": "6b52982d1f56bdff03c1cd74e215b6c12010f3c834e73361e7ec97283120e174"
+      "sha256": "196cb4236ccbf4172d6daa3f3597afa674ed7cb3b5053e8ffc7f70ea5f478e36"
     },
     {
       "path": "tests/testthat/test-conalco-public-security.R",

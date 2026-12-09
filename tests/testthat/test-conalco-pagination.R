@@ -201,3 +201,115 @@ test_that('stable categories keep the existing single traversal', {
   expect_silent(require_complete_catalog(
     validate_conalco_refresh('stable_fixture', '')))
 })
+
+# <-----------------------------------------------------------------------------
+# refresh_reference_fields: separation of assortment completeness from
+# per-row property completeness. A documented listing-level pack/volume
+# conflict (pack_basis = 'conflicting_display_and_pack_title') lets
+# volume_l and pack_count remain NA without blocking pagination
+# validation, because such rows are still excluded from price-per-10g by
+# price_eligibility (sale_unit_unresolved and
+# missing_or_invalid_total_volume). Every other tolerance remains strict.
+
+synthetic_reference_row = \(...) {
+  base = data.frame(
+    retailer_product_id = 'synthetic_id_1',
+    product_name = 'synthetic beverage one',
+    product_url = 'https://www.example.test/listing/one',
+    price_current = 1.00,
+    volume_l = 1.0,
+    alcohol_content = 1.0,
+    pack_count = 1,
+    scope_status = 'included',
+    no_lo_status = 'alcoholic',
+    pack_basis = 'single_unit_no_pack_marker',
+    stringsAsFactors = FALSE)
+  args = list(...)
+  for (name in names(args)) base[[name]] = args[[name]]
+  base
+}
+
+test_that('documented pack/volume conflict is accepted as NA', {
+  conflict = rbind(
+    synthetic_reference_row(retailer_product_id = 'synthetic_conflict_a',
+      product_name = 'synthetic multipack alpha',
+      product_url = 'https://www.example.test/listing/alpha',
+      price_current = 1.23, volume_l = NA_real_, alcohol_content = 2.0,
+      pack_count = NA_real_,
+      pack_basis = 'conflicting_display_and_pack_title'),
+    synthetic_reference_row(retailer_product_id = 'synthetic_conflict_b',
+      product_name = 'synthetic multipack beta',
+      product_url = 'https://www.example.test/listing/beta',
+      price_current = 4.56, volume_l = NA_real_, alcohol_content = 3.0,
+      pack_count = NA_real_,
+      pack_basis = 'conflicting_display_and_pack_title'))
+  expect_true(refresh_reference_fields(conflict))
+})
+
+test_that('undocumented NA volume or pack remains blocked', {
+  # No pack_basis signal at all -> mere NA must stay blocked.
+  undoc = synthetic_reference_row(volume_l = NA_real_,
+    pack_basis = 'single_unit_no_pack_marker')
+  expect_false(refresh_reference_fields(undoc))
+  undoc_pack = synthetic_reference_row(pack_count = NA_real_,
+    pack_basis = 'single_unit_no_pack_marker')
+  expect_false(refresh_reference_fields(undoc_pack))
+  # NaN is still treated as a corrupt measurement, not an acceptable absence.
+  nan_vol = synthetic_reference_row(volume_l = NaN,
+    pack_basis = 'conflicting_display_and_pack_title')
+  expect_false(refresh_reference_fields(nan_vol))
+  nan_pack = synthetic_reference_row(pack_count = NaN,
+    pack_basis = 'conflicting_display_and_pack_title')
+  expect_false(refresh_reference_fields(nan_pack))
+})
+
+test_that('alcohol-content and identity rules remain strict', {
+  # ABV missing without excluded-scope or alcohol-free-label stays blocked
+  # even if a documented pack conflict is present.
+  abv_na = synthetic_reference_row(alcohol_content = NA_real_,
+    pack_basis = 'conflicting_display_and_pack_title')
+  expect_false(refresh_reference_fields(abv_na))
+  # Out-of-range ABV stays blocked.
+  abv_bad = synthetic_reference_row(alcohol_content = 150,
+    pack_basis = 'conflicting_display_and_pack_title')
+  expect_false(refresh_reference_fields(abv_bad))
+  # Missing text identity stays blocked.
+  no_name = synthetic_reference_row(product_name = NA_character_)
+  expect_false(refresh_reference_fields(no_name))
+  no_url = synthetic_reference_row(product_url = '')
+  expect_false(refresh_reference_fields(no_url))
+  # Negative price stays blocked.
+  neg_price = synthetic_reference_row(price_current = -1)
+  expect_false(refresh_reference_fields(neg_price))
+})
+
+test_that('unclear-pack semantics are preserved alongside documented conflict', {
+  unclear = synthetic_reference_row(pack_count = NA_real_,
+    pack_basis = 'unclear_pack')
+  expect_true(refresh_reference_fields(unclear))
+  # Unclear pack alone does not excuse missing volume.
+  unclear_vol = synthetic_reference_row(volume_l = NA_real_,
+    pack_count = NA_real_, pack_basis = 'unclear_pack')
+  expect_false(refresh_reference_fields(unclear_vol))
+})
+
+test_that('price_eligibility excludes documented conflicts from standardized prices', {
+  conflict = synthetic_reference_row(
+    retailer_product_id = 'synthetic_conflict_a',
+    product_name = 'synthetic multipack alpha',
+    product_url = 'https://www.example.test/listing/alpha',
+    price_current = 1.23, volume_l = NA_real_,
+    alcohol_content = 2.0, pack_count = NA_real_,
+    pack_basis = 'conflicting_display_and_pack_title')
+  conflict$analysis_category = 'intermediate_le15'
+  conflict$analysis_category_rule = 'eligible'
+  conflict$availability = 'in_stock'
+  conflict$currency = 'EUR'
+  conflict$validation_flags = NA_character_
+  conflict$unit_volume_l = NA_real_
+  result = price_eligibility(conflict, 'include_unknown', 'beverage')
+  expect_false(result$price_analysis_eligible)
+  reasons = strsplit(result$price_exclusion_reasons, ';', fixed = T)[[1]]
+  expect_true('sale_unit_unresolved' %in% reasons)
+  expect_true('missing_or_invalid_total_volume' %in% reasons)
+})
