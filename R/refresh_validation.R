@@ -378,6 +378,11 @@ refresh_decode_pagination_pass = \(pass, url, order = NULL) {
 }
 
 # Mandatory offer fields and source-supported unknown measurements.
+# Separation: assortment completeness (ids, urls, price, abv evidence) is
+# mandatory. Volume_l and pack_count may remain NA only when the parser has
+# documented a reproducible listing-level conflict between display title and
+# pack title (pack_basis = 'conflicting_display_and_pack_title') or an
+# explicit unclear pack signal. No imputation, no blanket tolerance.
 refresh_reference_fields = \(rows) {
   required = c('retailer_product_id', 'product_name', 'product_url',
     'price_current', 'volume_l', 'alcohol_content', 'pack_count',
@@ -391,8 +396,11 @@ refresh_reference_fields = \(rows) {
   known_abv = !is.na(rows$alcohol_content)
   known_pack = !is.na(rows$pack_count)
   known_volume = !is.na(rows$volume_l)
+  documented_pack_conflict = rows$pack_basis %in%
+    'conflicting_display_and_pack_title'
   all(is.finite(rows$price_current) & rows$price_current >= 0) &&
-    all(known_volume | rows$scope_status %in% 'excluded_nonfamily_product') &&
+    all(known_volume | rows$scope_status %in% 'excluded_nonfamily_product' |
+      documented_pack_conflict) &&
     all(is.finite(rows$volume_l[known_volume]) &
       rows$volume_l[known_volume] > 0) &&
     all(known_abv | rows$scope_status %in% 'excluded_nonfamily_product' |
@@ -400,7 +408,8 @@ refresh_reference_fields = \(rows) {
     all(is.finite(rows$alcohol_content[known_abv]) &
       rows$alcohol_content[known_abv] >= 0 &
       rows$alcohol_content[known_abv] <= 100) &&
-    all(known_pack | rows$pack_basis %in% 'unclear_pack') &&
+    all(known_pack | rows$pack_basis %in%
+      c('unclear_pack', 'conflicting_display_and_pack_title')) &&
     all(is.finite(rows$pack_count[known_pack]) &
       rows$pack_count[known_pack] > 0 &
       rows$pack_count[known_pack] == floor(rows$pack_count[known_pack]))
