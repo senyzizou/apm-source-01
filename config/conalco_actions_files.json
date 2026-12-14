@@ -38,7 +38,7 @@
     },
     {
       "path": "R/conalco_actions.R",
-      "sha256": "3ea9d34e5f323553b5e070e0ac21d9b6a6a89972e0d4e3c6a1765081c1430379"
+      "sha256": "78ae451ec7aace48a8cba7784d4f37c10cac0e3473391afd83cb1eaba659f171"
     },
     {
       "path": "R/conalco_daily.R",
@@ -182,7 +182,7 @@
     },
     {
       "path": "tests/testthat/test-conalco-actions.R",
-      "sha256": "b91a04659e15e4e307744e65385c6ffeb61e342b88470730312105a97c0270ed"
+      "sha256": "684239a9cc7877d5d94681f55895f9f6fcb5ab12a08aefa2fc8f6a8f149f6f0e"
     },
     {
       "path": "tests/testthat/test-conalco-daily.R",

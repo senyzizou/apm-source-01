@@ -74,6 +74,15 @@ test_that('missing secrets name only the missing key', {
     UKEBOX_USERNAME = 'synthetic-user', UKEBOX_APP_PASSWORD = 'fake')
   expect_length(actions_secrets(get), 3L)
   expect_error(actions_secrets(\(name) 'http://unexpected'), 'endpoint')
+  base = 'https://box.uke.de/remote.php/dav/files/synthetic-user'
+  expect_identical(actions_webdav_base(paste0(base, '/'), 'synthetic-user'),
+    base)
+  expect_error(actions_webdav_base(base, 'other-user'), 'endpoint')
+  expect_error(actions_webdav_base(paste0(base, '?x=1'), 'synthetic-user'),
+    'endpoint')
+  expect_error(actions_webdav_base(
+    'https://box.uke.de.example.invalid/remote.php/dav/files/synthetic-user',
+    'synthetic-user'), 'endpoint')
 })
 
 test_that('phase timings preserve results and failures without contents', {
@@ -107,6 +116,7 @@ test_that('WebDAV keeps bounded requests and sanitized immediate failures', {
   rlang::local_bindings(req_perform = \(req, path = NULL) {
     state$calls = state$calls + 1L
     state$options = req$options
+    state$request = req
     if (state$failure == 'http') return(response(status_code = 503L))
     if (state$failure == 'ok') return(response(status_code = 200L))
     parent = simpleError('private transport details')
@@ -116,7 +126,8 @@ test_that('WebDAV keeps bounded requests and sanitized immediate failures', {
       call = NULL, parent = parent), class = c('httr2_failure',
         'error', 'condition')))
   }, .env = environment(actions_dav))
-  dav = actions_dav(list('https://private.invalid', 'user', 'password'))
+  base = 'https://box.uke.de/remote.php/dav/files/synthetic-user'
+  dav = actions_dav(list(base, 'synthetic-user', 'synthetic-password'))
   errors = c(timeout = 'WebDAV request timed out',
     transport = 'WebDAV transport failure', http = 'WebDAV HTTP 503')
   for (defect in names(errors)) {
@@ -138,6 +149,12 @@ test_that('WebDAV keeps bounded requests and sanitized immediate failures', {
   output = capture.output({ status = dav('GET', 'private-object') })
   expect_identical(status, 200L)
   expect_match(tail(output, 1L), 'WebDAV GET: ok', fixed = T)
+  expect_identical(state$request$url, paste0(base, '/private-object'))
+  invisible(capture.output(dav('MOVE', 'test-pending',
+    destination = 'test-final')))
+  expect_identical(state$request$headers[['Destination']],
+    paste0(base, '/test-final'))
+  expect_identical(state$request$headers[['Overwrite']], 'F')
   target = paste0('APM/conalco/raw/2026/11/',
     'catalog_refresh_20261126T080000_000000000000.tar.gz.pending-local-1-1')
   invisible(capture.output(dav('PUT', target)))
