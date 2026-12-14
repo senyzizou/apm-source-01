@@ -13,15 +13,25 @@
 # 1) RUNNER GUARDS AND EXISTING PANEL
 # <-----------------------------------------------------------------------------
 
+actions_webdav_base = \(url, user) {
+  host = "https://box.uke.de/remote.php"
+  base = unname(sub("/+$", "", url))
+  account = length(user) == 1L && !is.na(user) &&
+    grepl("^[A-Za-z0-9._~-]+$", user) && !user %in% c(".", "..")
+  if (identical(base, paste0(host, "/webdav")) ||
+      (account && identical(base, paste0(host, "/dav/files/", user)))) {
+    return(base)
+  }
+  stop("Unexpected WebDAV endpoint.", call. = F)
+}
+
 actions_secrets = \(get = Sys.getenv) {
   names = c('UKEBOX_WEBDAV_URL', 'UKEBOX_USERNAME', 'UKEBOX_APP_PASSWORD')
   values = vapply(names, get, '')
   if (any(!nzchar(trimws(values))))
     stop('Missing required secret: ', paste(names[!nzchar(trimws(values))],
       collapse = ', '), call. = FALSE)
-  if (!identical(unname(sub('/+$', '', values[1])),
-      'https://box.uke.de/remote.php/webdav'))
-    stop('Unexpected WebDAV endpoint', call. = FALSE)
+  actions_webdav_base(values[1], values[2])
   unname(as.list(values))
 }
 
@@ -84,7 +94,7 @@ actions_phase = \(phase, code) {
 }
 
 actions_dav = \(secrets = actions_secrets()) {
-  base = sub('/+$', '', secrets[[1]])
+  base = actions_webdav_base(secrets[[1]], secrets[[2]])
   \(method, path, input = NULL, output = NULL, destination = NULL) {
     archive_safe_paths(path)
     raw_put = method == 'PUT' && grepl(
