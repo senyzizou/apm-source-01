@@ -1017,3 +1017,84 @@ test_that('ambiguous PUT is retained and unconfirmed cleanup fails closed', {
     }
   }
 })
+
+test_that("Nextcloud chunks are bounded and assemble with no overwrite", {
+  state = new.env()
+  state$calls = list()
+  state$reject = F
+  rlang::local_bindings(actions_dav_request = \(method, url, secrets,
+    limit = 300L, input = NULL, output = NULL, headers = list(), phase) {
+    state$calls = c(state$calls, list(list(method = method, url = url,
+      limit = limit, phase = phase, headers = headers,
+      bytes = if (is.null(input)) NULL else file.size(input))))
+    if (method == "PUT" && state$reject) return(412L)
+    if (method == "DELETE") return(204L)
+    201L
+  }, .env = environment(actions_dav_chunks))
+  target = "APM/conalco/attempts/synthetic.tar.gz.pending-1"
+  base = "https://box.uke.de/remote.php/dav/files/synthetic-user"
+  file = tempfile()
+  on.exit(unlink(file), add = T)
+  writeBin(raw(20000016L), file)
+  secret = list(base, "synthetic-user", "synthetic-test-password")
+  expect_identical(actions_dav_chunks(base, secret, file, target), 201L)
+  calls = state$calls
+  expect_identical(vapply(calls, `[[`, "", "method"),
+    c("MKCOL", "PUT", "PUT", "PUT", "MOVE"))
+  expect_equal(vapply(calls[2:4], `[[`, 0, "bytes"),
+    c(10e6, 10e6, 16))
+  expect_true(all(vapply(calls, `[[`, 0L, "limit") == 300L))
+  expect_true(all(vapply(calls, \(x) x$headers$Destination, "") ==
+    paste(base, target, sep = "/")))
+  expect_identical(calls[[2L]]$headers[["If-None-Match"]], "*")
+  expect_identical(calls[[5L]]$headers$Overwrite, "F")
+  state$calls = list()
+  state$reject = T
+  expect_error(actions_dav_chunks(base, secret, file, target),
+    "Chunk upload rejected")
+  expect_identical(vapply(state$calls, `[[`, "", "method"),
+    c("MKCOL", "PUT", "DELETE"))
+  expect_identical(state$calls[[1L]]$url, state$calls[[3L]]$url)
+})
+
+test_that("large publish uses chunks then retains both SHA checks", {
+  dir = tempfile()
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = T), add = T)
+  file = file.path(dir, "large")
+  writeBin(raw(50000000L), file)
+  calls = character()
+  data_dir = file.path(dir, "remote")
+  dir.create(data_dir)
+  names = new.env()
+  names$calls = calls
+  remote = "APM/conalco/attempts/synthetic.tar.gz"
+  dav = \(method, path, input = NULL, output = NULL, destination = NULL) {
+    names$calls = c(names$calls, paste(method, basename(path)))
+    key = file.path(data_dir, basename(path))
+    if (method == "PROPFIND") {
+      writeLines("<multistatus/>", output)
+      return(207L)
+    }
+    if (method == "GET") {
+      if (!file.exists(key)) return(404L)
+      stopifnot(file.copy(key, output, overwrite = T))
+      return(200L)
+    }
+    if (method == "MOVE") {
+      stopifnot(file.rename(key, file.path(data_dir, basename(destination))))
+      return(201L)
+    }
+    stop("Unexpected direct PUT")
+  }
+  attr(dav, "upload_chunks") = \(source, pending) {
+    names$calls = c(names$calls, "CHUNK")
+    stopifnot(file.copy(source, file.path(data_dir, basename(pending))))
+    201L
+  }
+  expect_identical(actions_dav_publish(dav, file, remote), "verified")
+  expect_identical(sum(names$calls == "CHUNK"), 1L)
+  expect_identical(sum(names$calls == paste("GET", basename(remote))), 2L)
+  hit = grep("^GET .*[.]pending-", names$calls)
+  expect_identical(length(hit), 3L)
+})

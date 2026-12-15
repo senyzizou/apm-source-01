@@ -133,8 +133,12 @@ jobs:
           else
             operation=--full
           fi
+          export APM_CONALCO_DIAGNOSTICS="$RUNNER_TEMP/conalco-full-safe.jsonl"
           if ! Rscript --vanilla scripts/conalco_actions.R "$operation" \
               > "$RUNNER_TEMP/conalco-full.log" 2>&1; then
+            if [ -f "$APM_CONALCO_DIAGNOSTICS" ]; then
+              tail -n 25 "$APM_CONALCO_DIAGNOSTICS"
+            fi
             echo 'Conalco run failed. Inspect private state before recovery.'
             exit 1
           fi
@@ -146,8 +150,12 @@ jobs:
           UKEBOX_USERNAME: ${{ secrets.UKEBOX_USERNAME }}
           UKEBOX_APP_PASSWORD: ${{ secrets.UKEBOX_APP_PASSWORD }}
         run: |
+          export APM_CONALCO_DIAGNOSTICS="$RUNNER_TEMP/conalco-retain-safe.jsonl"
           if ! Rscript --vanilla scripts/conalco_actions.R --retain-attempt \
               > "$RUNNER_TEMP/conalco-retain-attempt.log" 2>&1; then
+            if [ -f "$APM_CONALCO_DIAGNOSTICS" ]; then
+              tail -n 25 "$APM_CONALCO_DIAGNOSTICS"
+            fi
             echo 'Conalco retain-attempt failed. Inspect private state.'
             exit 1
           fi

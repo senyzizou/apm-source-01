@@ -87,51 +87,139 @@ actions_phase = \(phase, code) {
     cat(sprintf('[Conalco] %s: %s (%.2f s)\n', phase, status, elapsed))
     flush.console()
     record('phase_end', status = status, elapsed_seconds = elapsed)
+    if (grepl("^[A-Za-z0-9._ -]+$", phase)) actions_diagnostic(list(
+      event = "phase_end", phase = phase, status = status,
+      elapsed_seconds = round(elapsed, 3L)))
   }, add = T)
   result = force(code)
   completed = T
   result
 }
 
+actions_diagnostic = \(record) {
+  file = Sys.getenv("APM_CONALCO_DIAGNOSTICS")
+  if (!nzchar(file)) return(invisible(NULL))
+  tryCatch(cat(jsonlite::toJSON(record, auto_unbox = T, na = "null"), "\n",
+    file = file, append = T, sep = ""), error = \(e) invisible(NULL))
+  invisible(NULL)
+}
+
+actions_dav_request = \(method, url, secrets, limit = 300L, input = NULL,
+  output = NULL, headers = list(), phase = "standard") {
+  req = request(url) %>% req_auth_basic(secrets[[2]], secrets[[3]]) %>%
+    req_method(method) %>% req_timeout(limit) %>%
+    req_options(followlocation = F, connecttimeout = 30) %>%
+    req_error(is_error = \(response) F)
+  if (length(headers)) req = do.call(req_headers, c(list(req), headers))
+  if (!is.null(input)) req = req_body_file(req, input)
+  label = if (method %in% c("GET", "PUT", "DELETE", "MOVE", "MKCOL",
+    "PROPFIND")) method else "request"
+  actions_phase(paste("WebDAV", label), {
+    started = proc.time()[["elapsed"]]
+    result = tryCatch(suppressWarnings(req_perform(req, path = output)),
+      error = identity)
+    failure = inherits(result, "error")
+    timeout = failure && (inherits(result, "curl_error_operation_timedout") ||
+      inherits(result$parent, "curl_error_operation_timedout"))
+    status = if (failure) NA_integer_ else resp_status(result)
+    request_id = if (failure) NULL else httr2::resp_header(result,
+      "x-request-id")
+    if (length(request_id) != 1L ||
+        !grepl("^[A-Za-z0-9._:-]{1,100}$", request_id)) request_id = NULL
+    actions_diagnostic(list(event = "webdav", phase = phase, method = label,
+      status = status, request_id = request_id, timeout_seconds = limit,
+      elapsed_seconds = round(proc.time()[["elapsed"]] - started, 3L),
+      expected_upload_bytes = if (is.null(input)) NULL else file.size(input),
+      downloaded_bytes = if (isTRUE(status == 200L) && !is.null(output)) {
+        file.size(output)
+      } else NULL,
+      error = if (timeout) "request_timeout" else if (failure) {
+        "transport_failure"
+      } else if (status >= 400L) "http_status" else NULL))
+    if (failure) stop(if (timeout) sprintf(
+      "WebDAV request timed out (limit %d s)", limit) else sprintf(paste0(
+      "WebDAV transport failure (connect limit 30 s; request limit %d s)"),
+      limit), call. = F)
+    if (!status %in% c(200L, 201L, 204L, 207L, 404L, 405L, 412L)) {
+      stop("WebDAV HTTP ", status, ": ", label, call. = F)
+    }
+    status
+  })
+}
+
+actions_dav_chunks = \(base, secrets, source, pending) {
+  archive_safe_paths(pending)
+  stopifnot(startsWith(pending, "APM/conalco/"),
+    grepl("[.]pending-[A-Za-z0-9_-]+$", pending),
+    grepl("/dav/files/[^/]+$", base))
+  total = file.size(source)
+  chunk_bytes = 10000000L
+  count = ceiling(total / chunk_bytes)
+  stopifnot(is.finite(total), count >= 1L, count <= 10000L)
+  upload_base = sub("/files/[^/]+$", paste0("/uploads/", secrets[[2]]), base)
+  session = paste0(upload_base, "/", basename(tempfile("apm-conalco-")))
+  headers = list(Destination = paste0(base, "/", pending),
+    `OC-Total-Length` = sprintf("%.0f", total))
+  status = actions_dav_request("MKCOL", session, secrets, headers = headers,
+    phase = "chunk_create")
+  if (status != 201L) stop("Chunk upload directory not created", call. = F)
+  assembled = F
+  on.exit(if (!assembled) tryCatch({
+    status = actions_dav_request("DELETE", session, secrets,
+      phase = "chunk_abort")
+    if (!status %in% c(200L, 204L, 404L)) {
+      actions_diagnostic(list(event = "chunk_abort_unconfirmed"))
+    }
+  }, error = \(e) actions_diagnostic(list(event = "chunk_abort_unconfirmed"))),
+  add = T)
+  input = file(source, "rb")
+  on.exit(close(input), add = T)
+  chunk = tempfile("apm-conalco-chunk-")
+  on.exit(unlink(chunk), add = T)
+  left = total
+  for (i in seq_len(count)) {
+    n = min(chunk_bytes, left)
+    bytes = readBin(input, "raw", n = n)
+    stopifnot(length(bytes) == n)
+    writeBin(bytes, chunk)
+    status = actions_dav_request("PUT",
+      paste0(session, "/", sprintf("%05d", i)), secrets, input = chunk,
+      headers = c(headers, list(`If-None-Match` = "*")), phase = "chunk_put")
+    if (!status %in% c(201L, 204L)) stop("Chunk upload rejected", call. = F)
+    left = left - n
+  }
+  stopifnot(left == 0, !length(readBin(input, "raw", n = 1L)))
+  status = actions_dav_request("MOVE", paste0(session, "/.file"), secrets,
+    headers = c(headers, list(Overwrite = "F")), phase = "chunk_assemble")
+  if (!status %in% c(201L, 204L)) stop("Chunk assembly rejected", call. = F)
+  assembled = T
+  status
+}
+
 actions_dav = \(secrets = actions_secrets()) {
   base = actions_webdav_base(secrets[[1]], secrets[[2]])
-  \(method, path, input = NULL, output = NULL, destination = NULL) {
+  transport = \(method, path, input = NULL, output = NULL, destination = NULL) {
     archive_safe_paths(path)
-    raw_put = method == 'PUT' && grepl(
-      paste0('^APM/conalco/raw/[0-9]{4}/[0-9]{2}/',
-        '[^/]+[.]tar[.]gz[.]pending-[A-Za-z0-9_-]+$'),
-      path)
-    limit = if (raw_put) 900L else 300L
-    req = request(paste0(base, '/', path)) %>%
-      req_auth_basic(secrets[[2]], secrets[[3]]) %>%
-      req_method(method) %>% req_timeout(limit) %>%
-      req_options(followlocation = FALSE, connecttimeout = 30) %>%
-      req_error(is_error = \(response) FALSE)
-    if (method == 'PROPFIND') req = req_headers(req, Depth = '1')
-    if (!is.null(input)) req = req_body_file(req, input)
+    raw_put = method == "PUT" && grepl(
+      paste0("^APM/conalco/raw/[0-9]{4}/[0-9]{2}/",
+        "[^/]+[.]tar[.]gz[.]pending-[A-Za-z0-9_-]+$"), path)
+    headers = list()
+    if (method == "PROPFIND") headers$Depth = "1"
     if (!is.null(destination)) {
       archive_safe_paths(destination)
-      req = req_headers(req, Destination = paste0(base, '/', destination),
-        Overwrite = 'F')
+      headers = c(headers, list(Destination = paste0(base, "/", destination),
+        Overwrite = "F"))
     }
-    # Only fixed method labels; never print URLs, paths or library errors.
-    label = if (method %in% c('GET', 'PUT', 'DELETE', 'MOVE', 'MKCOL',
-        'PROPFIND')) method else 'request'
-    actions_phase(paste('WebDAV', label), {
-      result = tryCatch(suppressWarnings(req_perform(req, path = output)),
-        error = \(e) {
-          timeout = inherits(e, 'curl_error_operation_timedout') ||
-            inherits(e$parent, 'curl_error_operation_timedout')
-          stop(if (timeout) sprintf('WebDAV request timed out (limit %d s)',
-            limit) else sprintf(paste0('WebDAV transport failure ',
-              '(connect limit 30 s; request limit %d s)'), limit), call. = F)
-        })
-      status = resp_status(result)
-      if (!status %in% c(200L, 201L, 204L, 207L, 404L, 405L, 412L))
-        stop('WebDAV HTTP ', status, ': ', label, call. = F)
-      status
-    })
+    actions_dav_request(method, paste0(base, "/", path), secrets,
+      limit = if (raw_put) 900L else 300L, input = input, output = output,
+      headers = headers)
   }
+  if (grepl("/dav/files/[^/]+$", base)) {
+    attr(transport, "upload_chunks") = \(input, pending) {
+      actions_dav_chunks(base, secrets, input, pending)
+    }
+  }
+  transport
 }
 
 actions_dav_read = \(dav, path, output) {
@@ -149,7 +237,9 @@ actions_dav_publish = \(dav, local, remote) {
         !identical(archive_sha256(scratch), expected))
       stop('Conflicting or missing remote SHA-256: ', remote)
   }
-  if (grepl('^APM/conalco/raw/.+[.]tar[.]gz$', remote)) {
+  upload_chunks = attr(dav, "upload_chunks")
+  chunked = is.function(upload_chunks) && isTRUE(file.size(local) >= 50000000)
+  if (chunked || grepl('^APM/conalco/raw/.+[.]tar[.]gz$', remote)) {
     if (dav('PROPFIND', dirname(remote), output = scratch) != 207L)
       stop('Cannot inspect raw archive directory before publication')
     hrefs = xml_text(xml_find_all(read_xml(scratch),
@@ -169,8 +259,9 @@ actions_dav_publish = \(dav, local, remote) {
   # A previous or still-processing PUT must be reconciled by an operator.
   if (actions_dav_read(dav, pending, scratch))
     stop('Temporary WebDAV object already exists; inspect before recovery')
-  if (!dav('PUT', pending, input = local) %in% c(200L, 201L, 204L))
-    stop('WebDAV temporary upload failed')
+  uploaded = if (chunked) upload_chunks(local, pending) else
+    dav('PUT', pending, input = local)
+  if (!uploaded %in% c(200L, 201L, 204L)) stop('WebDAV temporary upload failed')
   if (!actions_dav_read(dav, pending, scratch) ||
       !identical(archive_sha256(scratch), expected))
     stop('Temporary upload SHA-256 mismatch')
