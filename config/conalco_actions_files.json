@@ -14,7 +14,7 @@
     },
     {
       "path": ".github/workflows/conalco_daily.yml",
-      "sha256": "65d03661c1eb6e9117a344b90a2737d311ea04dfee448c9658f9bc30cee8064d"
+      "sha256": "d8bc5cd6cbfadf88fb48ddc2260a1a462b4b2fe0b3c822d68462a59fc349f51d"
     },
     {
       "path": ".gitignore",
@@ -38,7 +38,7 @@
     },
     {
       "path": "R/conalco_actions.R",
-      "sha256": "78ae451ec7aace48a8cba7784d4f37c10cac0e3473391afd83cb1eaba659f171"
+      "sha256": "c968b6fe0eb84b76e76220ae0307a3e5bf612d8e2d4d6cefc0f2f4cd3defeb5e"
     },
     {
       "path": "R/conalco_daily.R",
@@ -182,7 +182,7 @@
     },
     {
       "path": "tests/testthat/test-conalco-actions.R",
-      "sha256": "684239a9cc7877d5d94681f55895f9f6fcb5ab12a08aefa2fc8f6a8f149f6f0e"
+      "sha256": "a61735e7423029721bfb126f0dfe052b80b60809b22c9bddee1b1190622bd9a8"
     },
     {
       "path": "tests/testthat/test-conalco-daily.R",
