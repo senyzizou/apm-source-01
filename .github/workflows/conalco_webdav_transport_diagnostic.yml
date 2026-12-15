@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.sha }}
+          ref: 7231ff6ffa69d0d1668c7dc1d3a743d4c1f3cfda
           persist-credentials: false
       - name: Install R and restore locked packages
         timeout-minutes: 25
@@ -30,6 +30,8 @@ jobs:
           RENV_CONFIG_SYNCHRONIZED_CHECK: 'FALSE'
         run: |
           umask 077
+          export APM_CONALCO_DIAGNOSTICS="$RUNNER_TEMP/conalco-dav-safe.jsonl"
+          trap 'if test -f "$APM_CONALCO_DIAGNOSTICS"; then cat "$APM_CONALCO_DIAGNOSTICS"; fi' EXIT
           cat > "$RUNNER_TEMP/conalco_transport_probe.R" <<'RSCRIPT'
           # <=============================================================================
           # <=============================================================================
@@ -124,6 +126,13 @@ jobs:
               if (inherits(result, "error")) stop("diagnostic_request_failed", call. = F)
               result
             }
+            chunks = attr(client, "upload_chunks")
+            stopifnot(is.function(chunks))
+            attr(dav, "upload_chunks") = \(input, path) {
+              stopifnot(owned, identical(path, pending[2L]),
+                file.size(input) == 260000000)
+              chunks(input, path)
+            }
             listing = \() {
               tmp = tempfile()
               on.exit(unlink(tmp))
@@ -198,6 +207,9 @@ jobs:
             stopifnot(Sys.getenv("GITHUB_ACTIONS") == "true",
               Sys.getenv("GITHUB_REF") == "refs/heads/main",
               Sys.getenv("GITHUB_REPOSITORY") == "senyzizou/apm-source-01")
+            expected = "7231ff6ffa69d0d1668c7dc1d3a743d4c1f3cfda"
+            stopifnot(identical(system2("git", c("rev-parse", "HEAD"), stdout = T),
+              expected))
             source("scripts/bootstrap.R")
             load_project(root = getwd(), pack = c("ps", "testthat", "withr"))
             for (m in c("catalog", "derivation", "price_analysis", "catalog_refresh",
