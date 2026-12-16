@@ -1,0 +1,53 @@
+name: Independent scheduled recovery routing check
+on:
+  push:
+    branches:
+      - ci/dec16-recovery-routing
+permissions:
+  contents: read
+jobs:
+  primary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      resumable: ${{ steps.retain.outputs.resumable }}
+      first_runner: ${{ steps.retain.outputs.first_runner }}
+    steps: &attempt_steps
+      - name: Simulate the original failure or successful continuation
+        id: collect
+        continue-on-error: ${{ github.job == 'primary' }}
+        env:
+          FIRST_RUNNER: ${{ needs.primary.outputs.first_runner }}
+        run: |
+          if [[ "$GITHUB_JOB" == primary ]]; then exit 1; fi
+          [[ "$FIRST_RUNNER" =~ ^apm-routing-[A-Za-z0-9]+$ ]]
+          test ! -f "$RUNNER_TEMP/$FIRST_RUNNER"
+      - name: Seal synthetic progress
+        id: retain
+        if: always() && github.job == 'primary' && steps.collect.outcome == 'failure'
+        run: |
+          echo 'resumable=true' >> "$GITHUB_OUTPUT"
+          file=$(mktemp "$RUNNER_TEMP/apm-routing-XXXXXXXX")
+          echo "first_runner=$(basename "$file")" >> "$GITHUB_OUTPUT"
+      - name: Preserve failure without a sealed checkpoint
+        if: >-
+          always() && github.job == 'primary' && steps.collect.outcome == 'failure' &&
+          steps.retain.outputs.resumable != 'true'
+        run: exit 1
+  resume:
+    needs: primary
+    if: needs.primary.result == 'success' && needs.primary.outputs.resumable == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps: *attempt_steps
+  assert_recovery:
+    needs: [primary, resume]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PRIMARY: ${{ needs.primary.result }}
+      RESUME: ${{ needs.resume.result }}
+    steps:
+      - name: Require both independently allocated runners
+        run: test "$PRIMARY" = success && test "$RESUME" = success
