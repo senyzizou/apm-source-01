@@ -574,7 +574,19 @@ actions_publish_receipt = \(id, durable) {
     pretty = TRUE, null = 'null'))
 }
 
+actions_can_resume_partial = \(record, state, today) {
+  failures = state$failures
+  identical(record$date, today) && identical(record$status, 'partial') &&
+    identical(state$stage, 'partial') && length(failures) > 0L &&
+    all(vapply(failures, \(failure) {
+      identical(as.integer(failure$response_status), NA_integer_) &&
+        grepl("Couldn't connect to server",
+        scalar(failure$reason, ''), fixed = T)
+    }, T))
+}
+
 actions_full_run = \(recovery = FALSE) {
+  started = Sys.time()
   if (!identical(Sys.getenv('GITHUB_ACTIONS'), 'true') ||
       !identical(Sys.getenv('GITHUB_REF'), 'refs/heads/main'))
     stop('Full Run is restricted to an explicit GitHub main dispatch')
@@ -709,6 +721,22 @@ actions_full_run = \(recovery = FALSE) {
   write_json(config, path, auto_unbox = TRUE, pretty = TRUE, null = 'null')
   id = actions_phase('full.daily_pipeline',
     run_conalco_daily(manual = T, config_file = path, finalize = finish))
+  missing = !file.exists('tmp/actions_run_id.txt')
+  record_path = file.path('logs/conalco_daily', paste0(today, '.json'))
+  if (missing && file.exists(record_path) &&
+      identical(format(Sys.time(), '%Y-%m-%d', tz = 'Europe/Berlin'), today)) {
+    record = read_json(record_path)
+    resume = file.path(run_dir(id), 'checkpoint.rds')
+    elapsed = as.numeric(difftime(Sys.time(), started, units = 'mins'))
+    if (identical(record$run_id, id) && file.exists(resume) && elapsed < 150 &&
+        actions_can_resume_partial(record, readRDS(resume), today)) {
+      config$max_hours_per_invocation = min(0.5,
+        scalar(config$max_hours_per_invocation, 2))
+      write_json(config, path, auto_unbox = T, pretty = T, null = 'null')
+      id = actions_phase('full.resume_transient_gaps',
+        run_conalco_daily(manual = T, config_file = path, finalize = finish))
+    }
+  }
   if (!file.exists('tmp/actions_run_id.txt'))
     stop('No complete archived run; publication blocked: ', id)
   invisible(id)

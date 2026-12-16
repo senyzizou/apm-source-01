@@ -226,6 +226,44 @@ test_that('retry responses cannot exceed the archived request budget', {
   expect_length(list.files(directory, '^[0-9]+_category[.]json$'), 1L)
 })
 
+test_that('global connection retries are bounded, archived and access-safe', {
+  local_dir(daily_test_root())
+  id = 'catalog_refresh_connection_retry_test'
+  directory = ensure_dir(run_dir(id))
+  write_json(list(started_at_utc = utc_now()),
+    file.path(directory, 'started.json'), auto_unbox = T)
+  state = new.env()
+  state$cache = new.env()
+  state$delays = numeric()
+  client = \(url) list(request_url = url, response_status = NA_integer_,
+    headers = list(), observed_at_utc = utc_now(), body = NULL,
+    error = "Couldn't connect to server")
+  wait = \(delay) {state$delays = c(state$delays, delay)}
+  url = 'https://www.conalco.de/synthetic-retry/'
+  for (i in seq_len(4L)) expect_error(refresh_fetch(url, 'category', id,
+    state, directory, client, sleep = wait, global_access = T),
+    'Collection paused')
+  expect_length(state$delays, 3L)
+  expect_true(all(state$delays >= 15))
+  expect_length(list.files(directory, '^[0-9]+_category[.]json$'), 7L)
+  blocked = \(url) list(request_url = url, response_status = 429L,
+    headers = list(), observed_at_utc = utc_now(), body = raw())
+  expect_error(refresh_fetch(url, 'category', id, state, directory, blocked,
+    sleep = wait, global_access = T), class = 'conalco_global_error')
+  expect_length(state$delays, 3L)
+})
+
+test_that('runner resumes only the same day and proven transient gaps', {
+  date = '2026-01-02'
+  record = list(date = date, status = 'partial')
+  state = list(stage = 'partial', failures = list(list(
+    response_status = NA_integer_, reason = "Couldn't connect to server")))
+  expect_true(actions_can_resume_partial(record, state, date))
+  expect_false(actions_can_resume_partial(record, state, '2026-01-03'))
+  state$failures[[2L]] = list(response_status = 404L, reason = 'Not found')
+  expect_false(actions_can_resume_partial(record, state, date))
+})
+
 test_that('the daily runner reviews, validates, commits and backs up once', {
   local_dir(daily_test_root())
   today = format(Sys.time(), '%Y-%m-%d', tz = 'Europe/Berlin')
