@@ -236,13 +236,25 @@ refresh_fetch = \(url, type, id, state, directory, client, product_id =
       coalesce(scalar(metadata$error), ''), ignore.case = T)
     transient = (is.na(status) && !redirect_loop) || status %in% c(429L, 500L,
       502L, 503L, 504L)
-    if (!transient || attempt == 3L || global_access)
+    if (global_access) {
+      transient = is.na(status) && grepl("Couldn't connect to server",
+        scalar(metadata$error, ""), fixed = T)
+      if (is.null(state$connection_retries)) state$connection_retries = 0L
+      transient = transient && attempt == 1L && state$connection_retries < 3L
+    }
+    if (!transient || attempt == 3L)
       stop('Collection paused after archived response ',
         metadata$metadata_file,
         '; status=', status, '; ', scalar(metadata$error))
     delay = refresh_retry_delay(metadata$headers, attempt)
     if (delay > 300) stop('Retry-After exceeds bounded local wait: ', delay,
         ' seconds')
+    if (global_access) {
+      state$connection_retries = state$connection_retries + 1L
+      log_event(file.path(directory, 'request_events.jsonl'),
+        'retry_connection_failure', request_index = index)
+      delay = max(delay, 15)
+    }
     sleep(delay)
     attempt = attempt + 1L
   }

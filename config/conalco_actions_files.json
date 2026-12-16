@@ -30,7 +30,7 @@
     },
     {
       "path": "R/catalog_refresh.R",
-      "sha256": "7aa44f052fe741b44b878d31bf24c6685ecc5cbd36deb9f0ac1dd47730a8dde8"
+      "sha256": "412af9d777515b58ed67bbb974aeb8d2a917c84b0cc4ece5396784e067d68a7e"
     },
     {
       "path": "R/classification.R",
@@ -38,7 +38,7 @@
     },
     {
       "path": "R/conalco_actions.R",
-      "sha256": "c968b6fe0eb84b76e76220ae0307a3e5bf612d8e2d4d6cefc0f2f4cd3defeb5e"
+      "sha256": "2b581d0e5111b993d1e1a6911b5dbae62beb3049c0e9d558cf536d7f647ce090"
     },
     {
       "path": "R/conalco_daily.R",
@@ -186,7 +186,7 @@
     },
     {
       "path": "tests/testthat/test-conalco-daily.R",
-      "sha256": "4baae7a201287e9d67853aadb620de723f380d9845095057ec7ac04684887d6b"
+      "sha256": "b46937e8d1c7d154302424e5ab42bd6273df9db3b8b943889f60050adccfd550"
     },
     {
       "path": "tests/testthat/test-conalco-export.R",
