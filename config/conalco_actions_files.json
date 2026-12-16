@@ -14,7 +14,7 @@
     },
     {
       "path": ".github/workflows/conalco_daily.yml",
-      "sha256": "93e4c4404e7a55f56ec2376e393a06e16839afa0e8f540a9df4a1eab6b08983f"
+      "sha256": "98a2a6cb606f2d030ac830f2965b149139568e4240ebf3808940d23804dd4ea5"
     },
     {
       "path": ".gitignore",
