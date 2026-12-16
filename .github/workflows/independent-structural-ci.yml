@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: "0651cec2563dd5d84a83e87c497552e920464505"
+          ref: "644f8c59ed33cdad858962157d3d6c9daf28ce2a"
           persist-credentials: false
       - name: Install R and restore locked packages
         timeout-minutes: 25
