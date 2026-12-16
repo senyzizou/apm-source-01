@@ -205,9 +205,16 @@ conalco_restore_increments = \(archives, receipts, output, expected = NULL) {
   dir.create(pending)
   on.exit(unlink(pending, recursive = TRUE), add = TRUE)
   previous = 'GENESIS'
+  hashes = receipt_hashes = character(length(archives))
+  introduced = setNames(integer(), character())
+  counts = integer(length(archives))
+  inventory = NULL
+  store_root = NULL
   for (i in seq_along(archives)) {
     receipt = jsonlite::read_json(receipts[i], simplifyVector = TRUE)
-    stopifnot(dedup_hash(archives[i]) == receipt$archive_sha256)
+    hashes[i] = dedup_hash(archives[i])
+    receipt_hashes[i] = dedup_hash(receipts[i])
+    stopifnot(hashes[i] == receipt$archive_sha256)
     paths = receipt$files$path
     conalco_safe_paths(paths)
     # Existing ustar parser rejects links, traversal and undeclared members.
@@ -217,33 +224,48 @@ conalco_restore_increments = \(archives, receipts, output, expected = NULL) {
       !any(file.exists(file.path(pending, paths))))
     untar(archives[i], exdir = pending, tar = 'internal')
     conalco_verify_files(pending, receipt$files)
+    inventory = rbind(inventory, receipt$files)
     checkpoint = jsonlite::read_json(file.path(pending, 'checkpoints',
       paste0(receipt$date, '.json')), simplifyVector = TRUE)
     stopifnot(checkpoint$format == 'conalco-result-increment-1')
     conalco_safe_paths(checkpoint$store_root)
     stopifnot(checkpoint$previous_archive_sha256 == previous)
-    conalco_verify_files(pending, checkpoint$state_files)
-    if (!is.null(checkpoint$statistics_files))
-      conalco_verify_files(pending, checkpoint$statistics_files)
+    if (is.null(store_root)) store_root = checkpoint$store_root
+    stopifnot(identical(store_root, checkpoint$store_root))
+    # Files were verified when extracted into this private, append-only tree.
+    files = rbind(checkpoint$state_files, checkpoint$statistics_files)
+    conalco_safe_paths(files$path)
+    at = match(files$path, inventory$path)
+    stopifnot(!anyNA(at), all(files$bytes == inventory$bytes[at]),
+      identical(files$sha256, inventory$sha256[at]))
     if (i > 1L) {
       dependencies = checkpoint$dependencies
       stopifnot(nrow(dependencies) == i - 1L,
-        identical(unname(vapply(archives[seq_len(i - 1L)], dedup_hash, '')),
-          dependencies$archive_sha256),
-        identical(unname(vapply(receipts[seq_len(i - 1L)], dedup_hash, '')),
-          dependencies$receipt_sha256))
+        identical(hashes[seq_len(i - 1L)], dependencies$archive_sha256),
+        identical(receipt_hashes[seq_len(i - 1L)], dependencies$receipt_sha256))
     }
     previous = receipt$archive_sha256
     store = file.path(pending, checkpoint$store_root)
-    checked = conalco_versioned_validate(store)
-    stopifnot(identical(checked$dates, checkpoint$dates),
-      checked$observations == checkpoint$observations)
+    dates = sort(basename(list.dirs(file.path(store, 'commits'),
+      full.names = T, recursive = F)))
+    stopifnot(identical(dates, checkpoint$dates),
+      identical(names(introduced), head(dates, length(introduced))))
+    new = setdiff(dates, names(introduced))
+    introduced = c(introduced, setNames(rep(i, length(new)), new))
+    counts[i] = checkpoint$observations
   }
+  checked = conalco_versioned_validate(store, introduced)
+  observations = vapply(dedup_history(store), \(entry) entry$n_products, 0L)
+  per_archive = vapply(seq_along(archives), \(i) {
+    sum(observations[introduced == i])
+  }, 0L)
+  stopifnot(identical(checked$dates, names(introduced)),
+    all(cumsum(per_archive) == counts))
   if (!is.null(expected)) {
     stopifnot(identical(checkpoint$dates, unlist(expected$dates,
       use.names = FALSE)),
       identical(previous, expected$archive_sha256),
-      dedup_hash(tail(receipts, 1L)) == expected$receipt_sha256)
+      tail(receipt_hashes, 1L) == expected$receipt_sha256)
   }
   # A failed restore never becomes the requested visible destination.
   if (!file.rename(pending, output)) stop('Cannot activate restored state')

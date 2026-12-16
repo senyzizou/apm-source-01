@@ -94,7 +94,9 @@ jobs:
     timeout-minutes: 360
     permissions:
       contents: read
-    steps:
+    outputs:
+      resumable: ${{ steps.retain.outputs.resumable }}
+    steps: &collection_steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
@@ -112,6 +114,8 @@ jobs:
             exit 1
           fi
       - name: Collect or recover, validate and archive to UKEbox
+        id: collect
+        continue-on-error: ${{ github.job == 'full' }}
         timeout-minutes: 240
         env:
           CONALCO_REFERENCE_ARCHIVE: ${{ secrets.CONALCO_REFERENCE_ARCHIVE }}
@@ -143,6 +147,7 @@ jobs:
             exit 1
           fi
       - name: Retain run status and recovery data in UKEbox
+        id: retain
         if: always()
         timeout-minutes: 30
         env:
@@ -159,3 +164,26 @@ jobs:
             echo 'Conalco retain-attempt failed. Inspect private state.'
             exit 1
           fi
+
+      - name: Confirm publication or an eligible recovery
+        if: >-
+          always() && github.job == 'full' && steps.collect.outcome == 'failure' &&
+          (steps.retain.outputs.resumable != 'true' || github.run_attempt != 1)
+        run: exit 1
+
+  resume:
+    needs: full
+    if: >-
+      needs.full.result == 'success' &&
+      needs.full.outputs.resumable == 'true' &&
+      github.event_name == 'schedule' && github.run_attempt == 1 &&
+      vars.CONALCO_OPERATIONS_ENABLED == 'true' &&
+      github.ref == 'refs/heads/main' &&
+      github.repository_owner == 'senyzizou' &&
+      github.repository_id == '1473329652'
+    environment: conalco-ukebox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps: *collection_steps
