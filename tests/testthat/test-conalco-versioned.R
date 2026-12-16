@@ -189,6 +189,9 @@ test_that('incremental result backups restore without the original store', {
     c(one$sidecar, two$sidecar), 'restored', expected = two$checkpoint)
   root = file.path('restored', two$checkpoint$store_root)
   expect_equal(nrow(dedup_restore_rows(root, '2030-01-01', '2030-01-02')), 6L)
+  expect_error(conalco_versioned_validate(root,
+    c('2030-01-01' = 2L, '2030-01-02' = 1L)),
+    'absent from its original checkpoint')
   expect_error(conalco_restore_increments(one$archive, one$sidecar,
     'incomplete', expected = two$checkpoint))
   expect_false(dir.exists('incomplete'))

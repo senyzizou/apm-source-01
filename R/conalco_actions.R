@@ -585,6 +585,47 @@ actions_can_resume_partial = \(record, state, today) {
     }, T))
 }
 
+actions_resume_attempt = \(dav, today, target = getwd()) {
+  run = Sys.getenv('GITHUB_RUN_ID')
+  stopifnot(grepl('^[0-9]+$', run), Sys.getenv('GITHUB_RUN_ATTEMPT') == '1',
+    Sys.getenv('GITHUB_JOB') == 'resume',
+    Sys.getenv('GITHUB_EVENT_NAME') == 'schedule')
+  remote = paste0('APM/conalco/attempts/', run, '-1.tar.gz')
+  scratch = tempfile('attempt_resume_')
+  dir.create(scratch, mode = '0700')
+  on.exit(unlink(scratch, recursive = T), add = T)
+  archive = file.path(scratch, basename(remote))
+  sidecar = paste0(archive, '.json')
+  if (!actions_dav_read(dav, paste0(remote, '.json'), sidecar))
+    stop('No sealed first-run checkpoint; resumption stopped')
+  receipt = read_json(sidecar)
+  paths = vapply(receipt$files, `[[`, '', 'path')
+  daily = paste0('logs/conalco_daily/', today, '.json')
+  roots = paste0('^(logs/conalco_daily/|data/raw/conalco/|',
+    'data/processed/catalog_refresh/)')
+  stopifnot(identical(receipt$status, 'technical_attempt'),
+    basename(receipt$archive$path) == basename(remote), daily %in% paths,
+    all(grepl(roots, paths)))
+  if (!actions_dav_read(dav, remote, archive)) stop('Attempt archive missing')
+  stage = file.path(scratch, 'work')
+  dir.create(stage, mode = '0700')
+  actions_restore(archive, receipt, stage)
+  record = read_json(file.path(stage, daily))
+  id = record$run_id
+  stopifnot(grepl('^catalog_refresh_[0-9]{8}T[0-9]{6}_[0-9a-f]{12}$', id))
+  run_path = file.path(stage, 'data/raw/conalco', id)
+  started = read_json(file.path(run_path, 'started.json'))
+  checkpoint = readRDS(file.path(run_path, 'checkpoint.rds'))
+  stopifnot(berlin_date(started$started_at_utc) == today,
+    actions_can_resume_partial(record, checkpoint, today),
+    file.exists(file.path(run_path, 'access_review.json')),
+    file.exists(file.path(run_path, 'access_review_pages.json')))
+  paths = setdiff(paths, 'logs/conalco_daily/runner_phases.jsonl')
+  release_guard_paths(target, paths)
+  conalco_copy_files(stage, target, paths)
+  invisible(id)
+}
+
 actions_full_run = \(recovery = FALSE) {
   started = Sys.time()
   if (!identical(Sys.getenv('GITHUB_ACTIONS'), 'true') ||
@@ -638,6 +679,12 @@ actions_full_run = \(recovery = FALSE) {
   if (actions_day_exists(history$records, today) && !recovery) {
     cat('Complete Berlin day already present; no collection.\n')
     return(invisible(NULL))
+  }
+  resume = identical(Sys.getenv('GITHUB_JOB'), 'resume')
+  if (resume) {
+    stopifnot(!recovery)
+    actions_phase('full.restore_same_day_attempt',
+      actions_resume_attempt(dav, today))
   }
   dav = actions_dav()
   backup = ensure_dir('tmp/actions_archives')
@@ -728,7 +775,8 @@ actions_full_run = \(recovery = FALSE) {
     record = read_json(record_path)
     resume = file.path(run_dir(id), 'checkpoint.rds')
     elapsed = as.numeric(difftime(Sys.time(), started, units = 'mins'))
-    if (identical(record$run_id, id) && file.exists(resume) && elapsed < 150 &&
+    if (Sys.getenv('GITHUB_JOB') != 'resume' &&
+        identical(record$run_id, id) && file.exists(resume) && elapsed < 150 &&
         actions_can_resume_partial(record, readRDS(resume), today)) {
       config$max_hours_per_invocation = min(0.5,
         scalar(config$max_hours_per_invocation, 2))
@@ -1053,6 +1101,7 @@ actions_retain_attempt = \(dav = actions_dav()) {
   directory = ensure_dir('tmp/actions_attempt')
   name = paste(Sys.getenv('GITHUB_RUN_ID', 'local'),
     Sys.getenv('GITHUB_RUN_ATTEMPT', '1'), sep = '-')
+  if (Sys.getenv('GITHUB_JOB') == 'resume') name = paste0(name, '-resume')
   archive = file.path(directory, paste0(name, '.tar.gz'))
   tar(archive, files = paths, compression = 'gzip', tar = Sys.which('tar'),
     extra_flags = '--format=ustar')
@@ -1065,6 +1114,17 @@ actions_retain_attempt = \(dav = actions_dav()) {
   actions_dav_publish(dav, archive, remote)
   actions_dav_publish(dav, sidecar, paste0(remote, '.json'))
   cat('Technical attempt retained in UKEbox:', remote, '\n')
+  output = Sys.getenv('GITHUB_OUTPUT')
+  today = format(Sys.time(), '%Y-%m-%d', tz = 'Europe/Berlin')
+  day = file.path('logs/conalco_daily', paste0(today, '.json'))
+  if (nzchar(output) && Sys.getenv('GITHUB_JOB') == 'full' &&
+      Sys.getenv('GITHUB_EVENT_NAME') == 'schedule' && file.exists(day)) {
+    state = read_json(day)
+    checkpoint = file.path(run_dir(state$run_id), 'checkpoint.rds')
+    if (file.exists(checkpoint) &&
+        actions_can_resume_partial(state, readRDS(checkpoint), today))
+      cat('resumable=true\n', file = output, append = T)
+  }
   invisible(remote)
 }
 

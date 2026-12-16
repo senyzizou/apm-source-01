@@ -434,7 +434,9 @@ test_that('workflow preserves scheduling and isolates publication rights', {
   expect_false(any(grepl('git (push|commit|config|add|fetch)', text)))
   expect_false(any(grepl('contents: write|^  publish:', text)))
   expect_false(any(grepl('upload-artifact|APM_STATE_BASE:', text)))
-  expect_equal(sum(grepl('environment: conalco-ukebox', text)), 2L)
+  expect_equal(sum(grepl('environment: conalco-ukebox', text)), 3L)
+  expect_true(any(grepl('needs.full.outputs.resumable', text, fixed = T)))
+  expect_true(any(grepl('steps: *collection_steps', text, fixed = T)))
 })
 
 test_that('daily fast tests and extended startup checks both remain required', {
@@ -442,7 +444,7 @@ test_that('daily fast tests and extended startup checks both remain required', {
     '.github/workflows/conalco_daily.yml'))
   full = match('  full:', workflow)
   preflight = workflow[match('  preflight:', workflow):(full - 1L)]
-  daily = workflow[full:length(workflow)]
+  daily = workflow[full:(match('  resume:', workflow) - 1L)]
   expect_true(any(grepl('--tests-fast', preflight, fixed = T)))
   expect_true(any(grepl('--tests-extended', preflight, fixed = T)))
   expect_true(any(grepl('timeout-minutes: 10', preflight, fixed = T)))
@@ -843,6 +845,39 @@ test_that('only the new day is calculated when rebuilding legacy views', {
   daily_rebuild_views('scratch/legacy', records, frozen = original)
   expect_silent(conalco_capture_statistics('store',
     'scratch/legacy/statistics.csv'))
+})
+
+test_that('a second runner restores only a sealed same-day partial', {
+  local_dir(daily_test_root())
+  local_envvar(c(GITHUB_RUN_ID = '12345', GITHUB_RUN_ATTEMPT = '1',
+    GITHUB_EVENT_NAME = 'schedule', GITHUB_JOB = 'full', GITHUB_OUTPUT = ''))
+  today = '2026-12-16'
+  id = 'catalog_refresh_20261216T092054_30f021ed7b39'
+  path = ensure_dir(run_dir(id))
+  daily = ensure_dir('logs/conalco_daily')
+  write_json(list(date = today, status = 'partial', run_id = id),
+    file.path(daily, paste0(today, '.json')), auto_unbox = T)
+  writeLines('first runner', file.path(daily, 'runner_phases.jsonl'))
+  write_json(list(started_at_utc = '2026-12-16T09:20:54Z'),
+    file.path(path, 'started.json'), auto_unbox = T)
+  for (name in c('access_review.json', 'access_review_pages.json'))
+    write_json(list(verified = T), file.path(path, name), auto_unbox = T)
+  checkpoint = list(stage = 'partial', failures = list(list(
+    response_status = NA_integer_, reason = "Couldn't connect to server")))
+  saveRDS(checkpoint, file.path(path, 'checkpoint.rds'))
+  state = actions_fake_dav()
+  actions_retain_attempt(state$dav)
+  local_envvar(c(GITHUB_JOB = 'resume'))
+  dir.create('fresh')
+  expect_error(actions_resume_attempt(state$dav, '2026-12-17', 'fresh'))
+  expect_length(list.files('fresh'), 0L)
+  fresh_log = file.path(ensure_dir(file.path('fresh', daily)),
+    'runner_phases.jsonl')
+  writeLines('second runner', fresh_log)
+  expect_identical(actions_resume_attempt(state$dav, today, 'fresh'), id)
+  expect_identical(readLines(fresh_log), 'second runner')
+  expect_identical(readRDS(file.path('fresh', path, 'checkpoint.rds')),
+    checkpoint)
 })
 
 test_that('incremental restore timings retain validation and read-only I/O', {

@@ -831,12 +831,18 @@ conalco_legacy_view = \(root, output, dates = names(dedup_history(root)),
   target = file.path(output, daily_root)
   dir.create(file.path(target, 'runs'), recursive = TRUE)
   records = conalco_versioned_records(root)
+  selected = sort(intersect(dates, vapply(records, `[[`, '', 'date')))
+  rows = if (length(selected)) dedup_restore_rows(root, selected[1L],
+    tail(selected, 1L)) else NULL
+  partitions = if (!is.null(rows)) split(seq_len(nrow(rows)), rows$daily_date)
   for (r in records) {
     if (!r$date %in% dates) next
     directory = file.path(target, 'runs', r$run_id)
     dir.create(directory)
     path = file.path(directory, 'observations.csv.gz')
-    x = dedup_restore_rows(root, r$date, r$date)
+    x = rows[partitions[[r$date]], , drop = F]
+    rownames(x) = NULL
+    stopifnot(nrow(x) == r$n_products)
     dedup_write(x, path, level = 9L)
     r$observations = list(path = file.path(daily_root, 'runs', r$run_id,
       'observations.csv.gz'), sha256 = dedup_hash(path))
@@ -862,10 +868,15 @@ conalco_legacy_view = \(root, output, dates = names(dedup_history(root)),
   invisible(target)
 }
 
-conalco_versioned_validate = \(root) {
+conalco_versioned_validate = \(root, checkpoints = NULL) {
   history = dedup_history(root)
   if (!length(history)) stop('Empty versioned store')
-  x = dedup_restore_rows(root, names(history)[1], tail(names(history), 1L))
+  x = if (is.null(checkpoints)) {
+    dedup_restore_rows(root, names(history)[1], tail(names(history), 1L))
+  } else {
+    dedup_restore_rows(root, names(history)[1], tail(names(history), 1L),
+      checkpoints)
+  }
   stopifnot(nrow(x) == sum(vapply(history, \(r) r$n_products, integer(1))))
   conalco_versioned_statistics(root, names(history))
   if (file.exists(file.path(root, 'bootstrap.json')))

@@ -14,7 +14,7 @@
     },
     {
       "path": ".github/workflows/conalco_daily.yml",
-      "sha256": "d8bc5cd6cbfadf88fb48ddc2260a1a462b4b2fe0b3c822d68462a59fc349f51d"
+      "sha256": "93e4c4404e7a55f56ec2376e393a06e16839afa0e8f540a9df4a1eab6b08983f"
     },
     {
       "path": ".gitignore",
@@ -38,11 +38,11 @@
     },
     {
       "path": "R/conalco_actions.R",
-      "sha256": "2b581d0e5111b993d1e1a6911b5dbae62beb3049c0e9d558cf536d7f647ce090"
+      "sha256": "5aabedd074a8d5fbcaffabedcd890b0a585ee26ed678a311fde788152c081db9"
     },
     {
       "path": "R/conalco_daily.R",
-      "sha256": "8713610db7878d8eefc07b52dfe6ab593400766f3557a52f1d2d46784c25e7fd"
+      "sha256": "7c6e5b8ce48c48d6382c84f1243e4c9fbe9a7837640d27b748d98ec721df34a0"
     },
     {
       "path": "R/derivation.R",
@@ -74,11 +74,11 @@
     },
     {
       "path": "R/storage.R",
-      "sha256": "84ffdaf5b80e9a87339cbab43099d91fb82f0083a8bfd84ea8bb92005aef9fd9"
+      "sha256": "cc0727965943b87a9a37da69f62f5e1af9403bda39ffd4a286f93b01fcba199b"
     },
     {
       "path": "R/storage_transport.R",
-      "sha256": "3dff8ca7ac6819e4620b23716c42f0eb39448683453c3d865a991bb18889bc26"
+      "sha256": "830314df7d7acef78fc2b1b11ba04bf07640e983613f31e681443c0b1f3789b7"
     },
     {
       "path": "R/utils.R",
@@ -182,7 +182,7 @@
     },
     {
       "path": "tests/testthat/test-conalco-actions.R",
-      "sha256": "a61735e7423029721bfb126f0dfe052b80b60809b22c9bddee1b1190622bd9a8"
+      "sha256": "c982ee5942f9a47b75da9637d516438adbe0263be116979f4cd6a91d6cfef800"
     },
     {
       "path": "tests/testthat/test-conalco-daily.R",
@@ -210,7 +210,7 @@
     },
     {
       "path": "tests/testthat/test-conalco-versioned.R",
-      "sha256": "00d5d37b3c21ec30f9e5e91c161635aba25bb206cd1f8dabd61b97290d94f7ec"
+      "sha256": "525bae8cc17fdaac5564252026120ed542cba7bc105c400c4d6c9b9cc2c59d92"
     },
     {
       "path": "tests/testthat/test-consolidation.R",

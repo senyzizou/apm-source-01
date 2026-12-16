@@ -596,7 +596,7 @@ dedup_ingest = \(root, shard, receipt, fail_at = NULL, statistics = NULL,
 # 8) HISTORICAL EXPORT AND DERIVED VERSION ENDPOINTS
 # <-----------------------------------------------------------------------------
 
-dedup_restore_rows = \(root, from, to) {
+dedup_restore_rows = \(root, from, to, checkpoints = NULL) {
   history = dedup_history(root)
   dates = names(history)
   bounds = c(from, to)
@@ -605,12 +605,24 @@ dedup_restore_rows = \(root, from, to) {
   selected = dates[dates >= from & dates <= to]
   if (!length(selected)) stop('No available observation dates in range')
   s = dedup_schema(root)
-  versions = dedup_table(root, 'product_versions.csv.gz', dates[dates <= to])
+  version_dates = dates[dates <= to]
+  groups = lapply(version_dates, \(date) dedup_read(file.path(root, 'commits',
+    date, 'product_versions.csv.gz')))
+  versions = do.call(rbind, groups)
   stopifnot(!anyDuplicated(versions$product_version_id))
+  if (!is.null(checkpoints)) {
+    stopifnot(identical(names(checkpoints), dates))
+    available = rep(unname(checkpoints[version_dates]),
+      vapply(groups, nrow, integer(1)))
+  }
   restored = lapply(selected, \(date) {
     obs = dedup_read(file.path(root, 'commits', date, 'observations.csv.gz'))
     at = match(obs$product_version_id, versions$product_version_id)
     if (anyNA(at)) stop('Missing product version')
+    if (!is.null(checkpoints) && any(available[at] > checkpoints[[date]]))
+      stop('Product version absent from its original checkpoint')
+    if (!is.null(checkpoints))
+      stopifnot(nrow(obs) == history[[date]]$n_products)
     stopifnot(identical(obs$product_key, versions$product_key[at]))
     overlap = intersect(s$tracked, s$observation_columns)
     for (field in overlap) {
