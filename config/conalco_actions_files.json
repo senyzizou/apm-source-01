@@ -198,7 +198,7 @@
     },
     {
       "path": "tests/testthat/test-conalco-public-security.R",
-      "sha256": "4f100f6cc2599aba95755d8432288090d1585c855c6e1bab8ddd64855fc13e82"
+      "sha256": "7b993866cdc7516288d58d75be066a81740977cd9128390d7534a16ea2a81b05"
     },
     {
       "path": "tests/testthat/test-conalco-reference.R",
