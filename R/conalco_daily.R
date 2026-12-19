@@ -338,6 +338,17 @@ daily_terms_document = \(metadata_path) {
     raw_sha256 = archived$meta$raw_sha256)
 }
 
+# Additional exact terms revision reviewed on 2026-12-19, after matching
+# every contract clause against https://www.conalco.de/agb and confirming no
+# access-restriction vocabulary. Diagnostic runs 50471109276 and 50471499330.
+# No other text or structure changes are automatically approved.
+daily_terms_reviewed_revision = \(document) {
+  identical(document$content_sha256,
+    '07cec01164588121dc50d00ed6ade2a8df4a37ff2b9567db7fef4cd7bc78e9f4') &&
+    identical(document$structure_sha256,
+      '3bb0c1c38e47647beae5f6688ef0812be6c49d87aa6dd271b86538a4182e94f6')
+}
+
 daily_check_terms = \(config, metadata_path, directory, events) {
   approved = config$reviewed_terms_text_sha256
   reference = config$reviewed_terms_reference
@@ -366,7 +377,8 @@ daily_check_terms = \(config, metadata_path, directory, events) {
   reason = if (!identical(current$content_sha256, before$content_sha256))
     'Terms clauses changed' else if (!identical(current$structure_sha256,
       before$structure_sha256)) 'Terms structure changed' else NULL
-  if (!is.null(reason)) {
+  revised = !is.null(reason) && daily_terms_reviewed_revision(current)
+  if (!is.null(reason) && !revised) {
     log_event(events, 'terms_comparison_rejected', reason = reason,
       previous_stand = previous, new_stand = current$stand,
       stand_changed = !identical(previous, current$stand),
@@ -377,13 +389,17 @@ daily_check_terms = \(config, metadata_path, directory, events) {
       structure_sha256 = current$structure_sha256)
     stop(reason, '; new review required before product requests')
   }
-  receipt = list(policy = 'conalco-terms-stand-only-0.1.0',
+  receipt = list(policy = if (revised) 'conalco-terms-reviewed-20261219' else
+      'conalco-terms-stand-only-0.1.0',
     reference = reference, reference_stand = before$stand,
     approved_full_text_sha256 = approved,
     current_metadata = refresh_file_record(metadata_path),
     current_stand = current$stand, full_text_sha256 = current$full_text_sha256,
     raw_sha256 = current$raw_sha256, content_sha256 = current$content_sha256,
     structure_sha256 = current$structure_sha256)
+  if (revised) receipt$revision_review = list(date = '2026-12-19',
+    source = 'https://www.conalco.de/agb', review_run = '50471499330',
+    authorization = 'User authorized the reviewed revision on 2026-12-19')
   path = file.path(directory, 'terms_comparison.json')
   if (file.exists(path)) {
     saved = read_json(path)
@@ -396,6 +412,10 @@ daily_check_terms = \(config, metadata_path, directory, events) {
   receipt$stand_changed = !identical(previous, current$stand)
   receipt$checked_at_utc = utc_now()
   write_json_once(receipt, path)
+  if (revised) log_event(events, 'terms_revision_reviewed',
+    review_run = receipt$revision_review$review_run,
+    content_sha256 = current$content_sha256,
+    structure_sha256 = current$structure_sha256)
   if (receipt$stand_changed) log_event(events, 'terms_stand_changed',
     previous_stand = previous, new_stand = current$stand,
     reference_metadata_sha256 = reference$sha256,

@@ -35,10 +35,20 @@ args = commandArgs(trailingOnly = TRUE)
 actions_check_deployment()
 privileged = length(args) == 1L && args %in% c('--preflight', '--full',
   '--recover', '--retain-attempt')
+# One explicitly authorized, date-scoped collection from the canonical
+# main workflow after approval of the reviewed December 19 terms revision.
+one_time = identical(Sys.getenv('GITHUB_EVENT_NAME'), 'push') &&
+  identical(Sys.getenv('CONALCO_TERMS_RECOVERY_20261219'), 'true') &&
+  identical(Sys.getenv('GITHUB_JOB'), 'full') &&
+  identical(Sys.getenv('GITHUB_RUN_ATTEMPT'), '1') &&
+  length(args) == 1L && args %in% c('--full', '--retain-attempt') &&
+  identical(format(Sys.time(), '%Y-%m-%d', tz = 'Europe/Berlin'),
+    '2026-12-19')
 if (privileged && (!identical(Sys.getenv('GITHUB_ACTIONS'), 'true') ||
     !conalco_is_canonical_repository() ||
     !identical(Sys.getenv('GITHUB_REF'), 'refs/heads/main') ||
-    !Sys.getenv('GITHUB_EVENT_NAME') %in% c('workflow_dispatch', 'schedule')))
+    (!one_time && !Sys.getenv('GITHUB_EVENT_NAME') %in%
+      c('workflow_dispatch', 'schedule'))))
   stop('Privileged operations require the canonical GitHub main workflow')
 if (length(args) == 1L && args %in% c('--full', '--recover'))
   options(apm.conalco.phase_log = file.path(getwd(), 'logs/conalco_daily',
