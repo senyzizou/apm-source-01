@@ -116,7 +116,12 @@ test_that('Conalco keeps its Berlin schedule', {
     '.github/workflows/conalco_daily.yml'))
   schedule = which(workflow == '  schedule:')
   expect_length(schedule, 1L)
-  expect_identical(workflow[schedule + 1:2], c("    - cron: '0 9 * * *'",
+  expect_identical(workflow[schedule + 1:4], c("    - cron: '0 9 * * *'",
+    '      timezone: Europe/Berlin', "    - cron: '20 12 * * *'",
     '      timezone: Europe/Berlin'))
-  expect_equal(sum(grepl('cron:', workflow, fixed = T)), 1L)
+  expect_equal(sum(grepl('cron:', workflow, fixed = T)), 2L)
+  expect_true(any(grepl("github.event.schedule == '20 12 * * *'",
+    workflow, fixed = T)))
+  expect_true(any(grepl("needs.catchup_admission.outputs.collect == 'true'",
+    workflow, fixed = T)))
 })
