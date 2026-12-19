@@ -1,0 +1,131 @@
+name: Conalco read-only attempt diagnosis 2026-12-19
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/diagnose_conalco_20261219.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conalco-daily-publication
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    if: >-
+      github.repository_id == '1473329652' &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1
+    environment: conalco-ukebox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install R and restore locked packages
+        uses: ./.github/actions/setup-apm
+      - name: Verify the retained attempt without retailer traffic
+        env:
+          UKEBOX_WEBDAV_URL: ${{ secrets.UKEBOX_WEBDAV_URL }}
+          UKEBOX_USERNAME: ${{ secrets.UKEBOX_USERNAME }}
+          UKEBOX_APP_PASSWORD: ${{ secrets.UKEBOX_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test "$(TZ=Europe/Berlin date +%F)" = '2026-12-19'
+          Rscript --vanilla - <<'RS'
+          source("scripts/bootstrap.R")
+          load_project(root = getwd(), pack = c("ps", "testthat", "withr"))
+          for (module in c("catalog.R", "derivation.R", "price_analysis.R",
+              "catalog_refresh.R", "refresh_validation.R",
+              "snapshot_analysis.R", "conalco_daily.R", "conalco_actions.R"))
+            source(file.path("R", module))
+          diagnose = \() {
+            remote = actions_dav()
+            read = \(method, path, input = NULL, output = NULL) {
+              stopifnot(method %in% c("GET", "PROPFIND"), is.null(input))
+              remote(method, path, output = output)
+            }
+            work = tempfile("diagnose_")
+            dir.create(work, mode = "0700")
+            on.exit(unlink(work, recursive = T))
+            local = file.path(work, "attempt.tar.gz")
+            receipt = paste0(local, ".json")
+            path = "APM/conalco/attempts/50463889743-1.tar.gz"
+            stopifnot(actions_dav_read(read, path, local),
+              actions_dav_read(read, paste0(path, ".json"), receipt))
+            state = read_json(receipt)
+            stopifnot(identical(state$status, "technical_attempt"))
+            restored = file.path(work, "verified")
+            dir.create(restored)
+            members = actions_restore(local, state, restored)
+            cat("Verified archive members:", length(members), "\n")
+            day = file.path(restored, "logs/conalco_daily/2026-12-19.json")
+            stopifnot(file.exists(day))
+            r = read_json(day)
+            stopifnot(identical(r$date, "2026-12-19"))
+            stopifnot(r$status %in% c("started", "partial",
+              "failed_or_review_required", "complete"))
+            cat("Retained day status:", r$status, "\n")
+            reason = scalar(r$error, "")
+            safe = c("Access challenge on archived review page",
+              "Berlin date changed during access review",
+              "Terms changed; new review required before product requests",
+              "Terms clauses changed; new review required before product requests",
+              "Terms structure changed; new review required before product requests",
+              "Ambiguous terms document structure",
+              "Missing or ambiguous terms Stand value",
+              "Unexpected final terms Stand structure",
+              "Missing or unexpected terms response",
+              "Invalid terms Stand date", "Empty terms contract content",
+              "robots.txt disallows scope seeds; no refresh can be approved",
+              "Approved listing-route evidence changed or is missing",
+              "Approved terms reference is missing or changed",
+              "Terms reference does not match the approved full text hash",
+              "Local raw archive quota reached; archive review required",
+              "Attempt belongs to another date; preserve and review it",
+              "Review requests blocked: the draft lacks the user approval",
+              "Run already holds archived responses; start a new run")
+            page_error = grepl(paste0("^Review page (robots|terms|navigation)",
+              " not available [(]HTTP (NA|[0-9]{3})[)]; start a new run$"),
+              reason)
+            if (reason %in% safe || page_error) {
+              cat("Verified failure reason:", reason, "\n")
+            } else if (startsWith(reason, "robots.txt crawl-delay exceeds")) {
+              cat("Verified failure reason: crawl_delay_exceeds_approval\n")
+            } else {
+              cat("Verified failure reason: unclassified_private_error\n")
+            }
+            dir = file.path(restored, run_dir(r$run_id))
+            meta = list.files(dir, "^[0-9]+_[a-z]+[.]json$",
+              full.names = T)
+            cat("Archived request metadata:", length(meta), "\n")
+            for (p in meta) {
+              m = read_json(p)
+              type = scalar(m$request_type, "other")
+              if (!type %in% c("robots", "terms", "navigation", "category",
+                  "product")) type = "other"
+              code = as.integer(scalar(m$response_status, NA_integer_))
+              error = scalar(m$error, "")
+              failure = if (grepl("could not connect|failed to connect",
+                error, ignore.case = T)) "connection_failed" else if (
+                grepl("timeout|timed out", error, ignore.case = T))
+                "timeout" else if (grepl("resolve host", error,
+                ignore.case = T)) "dns_failed" else "other_or_none"
+              cat("Request type:", type, "| HTTP:", code,
+                "| transport:", failure, "\n")
+            }
+            cat("Checkpoint present:",
+              file.exists(file.path(dir, "checkpoint.rds")), "\n")
+            cat("Review pages complete:",
+              file.exists(file.path(dir, "access_review_pages.json")), "\n")
+            cat("Raw archive verified; no retailer traffic or remote writes.\n")
+          }
+          tryCatch(suppressWarnings(suppressMessages(diagnose())),
+            error = \(e) {
+              cat("Read-only diagnosis did not complete.\n")
+              quit(status = 1L)
+            })
+          RS
