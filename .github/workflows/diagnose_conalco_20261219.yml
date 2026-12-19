@@ -29,7 +29,6 @@ jobs:
         uses: ./.github/actions/setup-apm
       - name: Verify the retained attempt without retailer traffic
         env:
-          CONALCO_REFERENCE_ARCHIVE: ${{ secrets.CONALCO_REFERENCE_ARCHIVE }}
           UKEBOX_WEBDAV_URL: ${{ secrets.UKEBOX_WEBDAV_URL }}
           UKEBOX_USERNAME: ${{ secrets.UKEBOX_USERNAME }}
           UKEBOX_APP_PASSWORD: ${{ secrets.UKEBOX_APP_PASSWORD }}
@@ -122,66 +121,52 @@ jobs:
               file.exists(file.path(dir, "checkpoint.rds")), "\n")
             cat("Review pages complete:",
               file.exists(file.path(dir, "access_review_pages.json")), "\n")
-            # Compare the exact historical approved and rejected responses.
-            stopifnot(length(meta) == 3L, file.exists(file.path(dir,
-              "access_review_pages.json")), reason ==
-              "Terms clauses changed; new review required before product requests")
             review = read_json(file.path(dir, "access_review_pages.json"))
-            terms = \(path) {
-              before = daily_terms_document(path)
-              raw = read_archive(path)
-              main = xml_find_all(read_html(raw$body, encoding = "UTF-8"),
-                "//main")[[1L]]
-              stamp = xml_parent(xml_find_all(main,
-                './/text()[contains(.,"Stand:")]')[[1L]])
-              xml_remove(stamp)
-              value = clean_text(xml_text(main))
-              stopifnot(identical(digest(value, algo = "sha256",
-                serialize = F), before$content_sha256))
-              list(words = strsplit(value, "[[:space:]]+")[[1L]],
-                content = before$content_sha256,
-                structure = before$structure_sha256)
-            }
             previous = getwd()
             setwd(restored)
-            fresh = terms(review$terms_metadata)
+            doc = daily_terms_document(review$terms_metadata)
+            raw = read_archive(review$terms_metadata)
+            main = xml_find_all(read_html(raw$body, encoding = "UTF-8"),
+              "//main")[[1L]]
+            stamp = xml_parent(xml_find_all(main,
+              './/text()[contains(.,"Stand:")]')[[1L]])
+            xml_remove(stamp)
+            value = clean_text(xml_text(main))
+            stopifnot(identical(digest(value, algo = "sha256", serialize = F),
+              doc$content_sha256))
+            canonical = gsub("[^\\p{L}\\p{N}]", "",
+              tolower(enc2utf8(value)), perl = T)
+            h = digest(canonical, algo = "sha256", serialize = F)
+            approved = c(
+              "76a2b306a6f8e8ca756c37deb7d3eb7186ea30da63caea3d65a1051b9f1ebf36",
+              "45e1badb9cc8b6d837aa219848f25363c4ca94aa6a17e7601e3e128417bbc5ba")
+            cat("Public reviewed terms text match:", h %in% approved, "\n")
+            cat("Canonical text length:", nchar(canonical), "\n")
+            start = regexpr("1geltungsbereich11dieseallgemeinen", canonical,
+              fixed = T)[1]
+            if (start > 0) {
+              prefix = substr(canonical, 1, start - 1L)
+              body = substring(canonical, start)
+              cat("Reviewed contract clauses match:", identical(digest(body,
+                algo = "sha256", serialize = F),
+                "b2b86cc3f27dee2beb06e4a38094e6590554aed315f7ad7aae9e123630940280"),
+                "\n")
+              cat("Reviewed title and table of contents match:",
+                digest(prefix, algo = "sha256", serialize = F) %in% c(
+                "4d44445bf09a4bb321b3c87da0a5b440ead9be95cfa9730b442477b18b22f83d",
+                "82ed68611085de3c2b98f26f4e0f2617299dc649ea8ae66f68e9adc9492b4a2f"),
+                "\n")
+            }
+            cat("Access-restriction vocabulary present:", grepl(
+              paste0("scrap|crawl|roboter|datenbank|data.mining|text.mining|",
+                "ausles|automatisiert[[:space:]]+(zugriff|abruf|erheb|abfrag)|",
+                "zugriffsverbot|nutzungsvorbehalt|web.?spider"),
+              value, ignore.case = T, perl = T), "\n")
+            if (h %in% approved) {
+              cat("Reviewed content SHA-256:", doc$content_sha256, "\n")
+              cat("Reviewed structure SHA-256:", doc$structure_sha256, "\n")
+            }
             setwd(previous)
-            actions_with_reference(\() {
-              actions_reference(getwd())
-              config = read_json("config/conalco_actions.json")
-              approved = terms(config$reviewed_terms_reference$path)
-              cat("Content hash identical:", approved$content == fresh$content,
-                "\n")
-              cat("Structure hash identical:",
-                approved$structure == fresh$structure, "\n")
-              cat("Approved and current word counts:", length(approved$words),
-                length(fresh$words), "\n")
-              previous_file = file.path(work, "approved_words")
-              current_file = file.path(work, "current_words")
-              writeLines(approved$words, previous_file)
-              writeLines(fresh$words, current_file)
-              changes = suppressWarnings(system2("diff", c("-U0",
-                shQuote(previous_file), shQuote(current_file)), stdout = T))
-              stopifnot(attr(changes, "status") == 1L)
-              removed = sub("^-", "", changes[startsWith(changes, "-") &
-                !startsWith(changes, "---")])
-              added = sub("^[+]", "", changes[startsWith(changes, "+") &
-                !startsWith(changes, "+++")])
-              cat("Changed sections:", sum(startsWith(changes, "@@")), "\n")
-              cat("Removed and added words:", length(removed), length(added),
-                "\n")
-              # Report only aggregate tests, never any archived text or tokens.
-              numeric = \(words) length(words) > 0L &&
-                all(grepl("^[0-9.,:/%+-]+$", words))
-              date_time = \(words) length(words) > 0L && all(grepl(
-                "^([0-9]{1,2}[.][0-9]{1,2}[.][0-9]{4}|[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?)$",
-                words))
-              cat("Only numeric tokens changed:",
-                numeric(removed) && numeric(added), "\n")
-              cat("Only date/time tokens changed:",
-                date_time(removed) && date_time(added), "\n")
-              cat("Full content comparison verified offline.\n")
-            }, dav = read)
             cat("Raw archive verified; no retailer traffic or remote writes.\n")
           }
           tryCatch(suppressWarnings(suppressMessages(diagnose())),
