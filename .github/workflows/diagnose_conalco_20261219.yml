@@ -29,6 +29,7 @@ jobs:
         uses: ./.github/actions/setup-apm
       - name: Verify the retained attempt without retailer traffic
         env:
+          CONALCO_REFERENCE_ARCHIVE: ${{ secrets.CONALCO_REFERENCE_ARCHIVE }}
           UKEBOX_WEBDAV_URL: ${{ secrets.UKEBOX_WEBDAV_URL }}
           UKEBOX_USERNAME: ${{ secrets.UKEBOX_USERNAME }}
           UKEBOX_APP_PASSWORD: ${{ secrets.UKEBOX_APP_PASSWORD }}
@@ -121,6 +122,66 @@ jobs:
               file.exists(file.path(dir, "checkpoint.rds")), "\n")
             cat("Review pages complete:",
               file.exists(file.path(dir, "access_review_pages.json")), "\n")
+            # Compare the exact historical approved and rejected responses.
+            stopifnot(length(meta) == 3L, file.exists(file.path(dir,
+              "access_review_pages.json")), reason ==
+              "Terms clauses changed; new review required before product requests")
+            review = read_json(file.path(dir, "access_review_pages.json"))
+            terms = \(path) {
+              before = daily_terms_document(path)
+              raw = read_archive(path)
+              main = xml_find_all(read_html(raw$body, encoding = "UTF-8"),
+                "//main")[[1L]]
+              stamp = xml_parent(xml_find_all(main,
+                './/text()[contains(.,"Stand:")]')[[1L]])
+              xml_remove(stamp)
+              value = clean_text(xml_text(main))
+              stopifnot(identical(digest(value, algo = "sha256",
+                serialize = F), before$content_sha256))
+              list(words = strsplit(value, "[[:space:]]+")[[1L]],
+                content = before$content_sha256,
+                structure = before$structure_sha256)
+            }
+            previous = getwd()
+            setwd(restored)
+            fresh = terms(review$terms_metadata)
+            setwd(previous)
+            actions_with_reference(\() {
+              actions_reference(getwd())
+              config = read_json("config/conalco_actions.json")
+              approved = terms(config$reviewed_terms_reference$path)
+              cat("Content hash identical:", approved$content == fresh$content,
+                "\n")
+              cat("Structure hash identical:",
+                approved$structure == fresh$structure, "\n")
+              cat("Approved and current word counts:", length(approved$words),
+                length(fresh$words), "\n")
+              previous_file = file.path(work, "approved_words")
+              current_file = file.path(work, "current_words")
+              writeLines(approved$words, previous_file)
+              writeLines(fresh$words, current_file)
+              changes = suppressWarnings(system2("diff", c("-U0",
+                shQuote(previous_file), shQuote(current_file)), stdout = T))
+              stopifnot(attr(changes, "status") == 1L)
+              removed = sub("^-", "", changes[startsWith(changes, "-") &
+                !startsWith(changes, "---")])
+              added = sub("^[+]", "", changes[startsWith(changes, "+") &
+                !startsWith(changes, "+++")])
+              cat("Changed sections:", sum(startsWith(changes, "@@")), "\n")
+              cat("Removed and added words:", length(removed), length(added),
+                "\n")
+              # Report only aggregate tests, never any archived text or tokens.
+              numeric = \(words) length(words) > 0L &&
+                all(grepl("^[0-9.,:/%+-]+$", words))
+              date_time = \(words) length(words) > 0L && all(grepl(
+                "^([0-9]{1,2}[.][0-9]{1,2}[.][0-9]{4}|[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?)$",
+                words))
+              cat("Only numeric tokens changed:",
+                numeric(removed) && numeric(added), "\n")
+              cat("Only date/time tokens changed:",
+                date_time(removed) && date_time(added), "\n")
+              cat("Full content comparison verified offline.\n")
+            }, dav = read)
             cat("Raw archive verified; no retailer traffic or remote writes.\n")
           }
           tryCatch(suppressWarnings(suppressMessages(diagnose())),
