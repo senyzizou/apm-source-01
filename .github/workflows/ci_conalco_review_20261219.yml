@@ -5,6 +5,7 @@ on:
     branches: ['fix/conalco-reviewed-terms-20261219']
     paths:
       - '.github/workflows/ci_conalco_review_20261219.yml'
+      - 'config/conalco_actions_files.json'
 
 permissions:
   contents: read

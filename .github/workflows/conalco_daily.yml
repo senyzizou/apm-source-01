@@ -4,10 +4,6 @@ run-name: >-
   (validated versioned results; private raw storage)
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'R/conalco_daily.R'
   schedule:
     - cron: '0 9 * * *'
       timezone: Europe/Berlin
@@ -88,10 +84,7 @@ jobs:
     if: >-
       ((github.event_name == 'workflow_dispatch' &&
         (inputs.mode == 'full' || inputs.mode == 'recover')) ||
-       github.event_name == 'schedule' ||
-       (github.event_name == 'push' && github.run_attempt == 1 &&
-        startsWith(github.event.head_commit.message,
-          '[conalco-terms-review-20261219]'))) &&
+       github.event_name == 'schedule') &&
       vars.CONALCO_OPERATIONS_ENABLED == 'true' &&
       github.ref == 'refs/heads/main' &&
       github.repository_owner == 'senyzizou' &&
@@ -101,11 +94,6 @@ jobs:
     timeout-minutes: 360
     permissions:
       contents: read
-    env:
-      CONALCO_TERMS_RECOVERY_20261219: >-
-        ${{ github.event_name == 'push' && github.run_attempt == 1 &&
-          startsWith(github.event.head_commit.message,
-            '[conalco-terms-review-20261219]') && 'true' || 'false' }}
     outputs:
       resumable: ${{ steps.retain.outputs.resumable }}
     steps: &collection_steps
