@@ -136,12 +136,19 @@ actions_dav_request = \(method, url, secrets, limit = 300L, input = NULL,
       error = if (timeout) "request_timeout" else if (failure) {
         "transport_failure"
       } else if (status >= 400L) "http_status" else NULL))
-    if (failure) stop(if (timeout) sprintf(
+    temporary_transport = c("curl_error_operation_timedout",
+      "curl_error_recv_error", "curl_error_send_error",
+      "curl_error_couldnt_connect")
+    if (failure) stop(errorCondition(if (timeout) sprintf(
       "WebDAV request timed out (limit %d s)", limit) else sprintf(paste0(
       "WebDAV transport failure (connect limit 30 s; request limit %d s)"),
-      limit), call. = F)
+      limit), class = "conalco_dav_failure",
+      temporary = inherits(result, temporary_transport) ||
+        inherits(result$parent, temporary_transport)))
     if (!status %in% c(200L, 201L, 204L, 207L, 404L, 405L, 412L)) {
-      stop("WebDAV HTTP ", status, ": ", label, call. = F)
+      stop(errorCondition(paste0("WebDAV HTTP ", status, ": ", label),
+        class = "conalco_dav_failure",
+        temporary = status %in% c(502L, 503L, 504L)))
     }
     status
   })
@@ -196,8 +203,12 @@ actions_dav_chunks = \(base, secrets, source, pending) {
   status
 }
 
-actions_dav = \(secrets = actions_secrets()) {
+actions_dav = \(secrets = actions_secrets(),
+  wait = Sys.sleep, delays = c(2, 4, 20, 60),
+  readiness_delays = c(30, 60, 120, 240)) {
   base = actions_webdav_base(secrets[[1]], secrets[[2]])
+  state = new.env(parent = emptyenv())
+  state$first = T
   transport = \(method, path, input = NULL, output = NULL, destination = NULL) {
     archive_safe_paths(path)
     raw_put = method == "PUT" && grepl(
@@ -210,9 +221,27 @@ actions_dav = \(secrets = actions_secrets()) {
       headers = c(headers, list(Destination = paste0(base, "/", destination),
         Overwrite = "F"))
     }
-    actions_dav_request(method, paste0(base, "/", path), secrets,
-      limit = if (raw_put) 900L else 300L, input = input, output = output,
-      headers = headers)
+    # Retry only on transient DAV errors and only for reads or ordinary
+    # idempotent directory creation. Never repeat a writer lock mutation,
+    # chunk creation, PUT, MOVE or DELETE after an uncertain response.
+    safe = method %in% c("GET", "PROPFIND") ||
+      (identical(method, "MKCOL") &&
+        !grepl("(^|/)writer_lock(/|$)", path))
+    pauses = if (!safe) numeric() else if (state$first) {
+      readiness_delays
+    } else delays
+    state$first = F
+    for (i in seq_len(length(pauses) + 1L)) {
+      result = tryCatch(actions_dav_request(method,
+        paste0(base, "/", path), secrets,
+        limit = if (raw_put) 900L else 300L, input = input, output = output,
+        headers = headers), conalco_dav_failure = identity)
+      if (!inherits(result, "conalco_dav_failure")) return(result)
+      if (!isTRUE(result$temporary) || i > length(pauses)) stop(result)
+      cat("Temporary UKEbox unavailability; waiting before retry.\n")
+      flush.console()
+      wait(pauses[i])
+    }
   }
   if (grepl("/dav/files/[^/]+$", base)) {
     attr(transport, "upload_chunks") = \(input, pending) {
