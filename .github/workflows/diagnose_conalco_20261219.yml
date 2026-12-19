@@ -170,14 +170,16 @@ jobs:
               cat("Changed sections:", sum(startsWith(changes, "@@")), "\n")
               cat("Removed and added words:", length(removed), length(added),
                 "\n")
-              # Only short excerpts from public contract text; redact identifiers.
-              preview = \(words) {
-                words = head(words, 20L)
-                words[grepl("@|https?://|[0-9]{7,}", words)] = "[redacted]"
-                paste(words, collapse = " ")
-              }
-              cat("Removed words preview:", preview(removed), "\n")
-              cat("Added words preview:", preview(added), "\n")
+              # Report only aggregate tests, never any archived text or tokens.
+              numeric = \(words) length(words) > 0L &&
+                all(grepl("^[0-9.,:/%+-]+$", words))
+              date_time = \(words) length(words) > 0L && all(grepl(
+                "^([0-9]{1,2}[.][0-9]{1,2}[.][0-9]{4}|[0-9]{1,2}:[0-9]{2}(:[0-9]{2})?)$",
+                words))
+              cat("Only numeric tokens changed:",
+                numeric(removed) && numeric(added), "\n")
+              cat("Only date/time tokens changed:",
+                date_time(removed) && date_time(added), "\n")
               cat("Full content comparison verified offline.\n")
             }, dav = read)
             cat("Raw archive verified; no retailer traffic or remote writes.\n")
