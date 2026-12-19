@@ -127,7 +127,8 @@ test_that('WebDAV keeps bounded requests and sanitized immediate failures', {
         'error', 'condition')))
   }, .env = environment(actions_dav))
   base = 'https://box.uke.de/remote.php/dav/files/synthetic-user'
-  dav = actions_dav(list(base, 'synthetic-user', 'synthetic-password'))
+  dav = actions_dav(list(base, 'synthetic-user', 'synthetic-password'),
+    delays = numeric(), readiness_delays = numeric())
   errors = c(timeout = 'WebDAV request timed out',
     transport = 'WebDAV transport failure', http = 'WebDAV HTTP 503')
   for (defect in names(errors)) {
@@ -167,6 +168,49 @@ test_that('WebDAV keeps bounded requests and sanitized immediate failures', {
   result = sub('/raw/2026/11/', '/versioned/v1/objects/', target, fixed = T)
   invisible(capture.output(dav('PUT', result)))
   expect_equal(state$options$timeout_ms, 300000)
+})
+
+test_that('temporary UKEbox outages wait without retrying lock mutations', {
+  state = new.env(parent = emptyenv())
+  state$calls = 0L
+  state$waits = numeric()
+  state$status = 503L
+  state$recover = T
+  rlang::local_bindings(req_perform = \(req, path = NULL) {
+    state$calls = state$calls + 1L
+    if (state$recover && state$calls > 2L)
+      return(response(status_code = 200L))
+    response(status_code = state$status)
+  }, .env = environment(actions_dav))
+  secret = list('https://box.uke.de/remote.php/dav/files/synthetic-user',
+    'synthetic-user', 'synthetic-password')
+  dav = actions_dav(secret, wait = \(s) { state$waits = c(state$waits, s) })
+  expect_identical(dav('GET', 'synthetic'), 200L)
+  expect_identical(state$waits, c(30, 60))
+  state$calls = 0L
+  state$waits = numeric()
+  expect_identical(dav('MKCOL', 'APM/conalco/synthetic'), 200L)
+  expect_identical(state$waits, c(2, 4))
+  for (method in c('PUT', 'MOVE', 'DELETE', 'MKCOL')) {
+    state$calls = 0L
+    state$waits = numeric()
+    expect_error(dav(method, 'APM/conalco/state/writer_lock'), 'HTTP 503')
+    expect_identical(state$calls, 1L)
+    expect_length(state$waits, 0L)
+  }
+  state$recover = F
+  for (status in c(401L, 403L, 429L)) {
+    state$calls = 0L
+    state$status = status
+    expect_error(dav('GET', 'synthetic'), paste('HTTP', status))
+    expect_identical(state$calls, 1L)
+  }
+  state$calls = 0L
+  state$status = 503L
+  state$waits = numeric()
+  expect_error(dav('GET', 'synthetic'), 'HTTP 503')
+  expect_identical(state$calls, 5L)
+  expect_identical(state$waits, c(2, 4, 20, 60))
 })
 
 test_that('upload verifies temporary and final objects and is idempotent', {
