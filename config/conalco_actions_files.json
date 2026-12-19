@@ -42,7 +42,7 @@
     },
     {
       "path": "R/conalco_daily.R",
-      "sha256": "7c6e5b8ce48c48d6382c84f1243e4c9fbe9a7837640d27b748d98ec721df34a0"
+      "sha256": "1615fce679aa46bfe58ab8736aa69e5eef034f7f2effebda6f99c1ccff79a0b6"
     },
     {
       "path": "R/derivation.R",
@@ -186,7 +186,7 @@
     },
     {
       "path": "tests/testthat/test-conalco-daily.R",
-      "sha256": "b46937e8d1c7d154302424e5ab42bd6273df9db3b8b943889f60050adccfd550"
+      "sha256": "2357179cecc65fd02e423d0cbc41088a126fad80f7827df73a885a2b4dfbbd4d"
     },
     {
       "path": "tests/testthat/test-conalco-export.R",

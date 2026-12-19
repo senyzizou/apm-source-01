@@ -873,6 +873,49 @@ terms_test_config = \(reference) list(
   reviewed_terms_reference = refresh_file_record(reference$metadata_file),
   terms_stand_change_authorization = 'Synthetic explicit Stand-only approval')
 
+test_that('December 19 approval pins both reviewed content and structure', {
+  reviewed = list(
+    content_sha256 =
+      '07cec01164588121dc50d00ed6ade2a8df4a37ff2b9567db7fef4cd7bc78e9f4',
+    structure_sha256 =
+      '3bb0c1c38e47647beae5f6688ef0812be6c49d87aa6dd271b86538a4182e94f6')
+  expect_true(daily_terms_reviewed_revision(reviewed))
+  changed_content = reviewed
+  changed_content$content_sha256 = paste(rep('0', 64), collapse = '')
+  expect_false(daily_terms_reviewed_revision(changed_content))
+  changed_structure = reviewed
+  changed_structure$structure_sha256 = paste(rep('0', 64), collapse = '')
+  expect_false(daily_terms_reviewed_revision(changed_structure))
+  expect_false(daily_terms_reviewed_revision(list()))
+})
+
+test_that('an exact additional reviewed version is recorded, not silently ignored', {
+  local_dir(dynamic_test_root())
+  reference = terms_test_archive('reference', terms_test_page())
+  current = terms_test_archive('reviewed', terms_test_page(
+    clause = 'Synthetic independently reviewed purchase condition.'))
+  config = terms_test_config(reference)
+  approved = daily_terms_document(current$metadata_file)
+  scope = new.env(parent = environment(daily_check_terms))
+  scope$daily_terms_reviewed_revision = \(document) {
+    identical(document$content_sha256, approved$content_sha256) &&
+      identical(document$structure_sha256, approved$structure_sha256)
+  }
+  check = daily_check_terms
+  environment(check) = scope
+  receipt = check(config, current$metadata_file, run_dir('reviewed'),
+    'events.jsonl')
+  expect_identical(receipt$policy, 'conalco-terms-reviewed-20261219')
+  expect_identical(receipt$revision_review$review_run, '50471499330')
+  expect_identical(receipt$content_sha256, approved$content_sha256)
+  changed = terms_test_archive('unreviewed', terms_test_page(
+    clause = 'Another changed term without review.'))
+  expect_error(check(config, changed$metadata_file, run_dir('unreviewed'),
+      'events.jsonl'), 'Terms clauses changed')
+  expect_false(file.exists(file.path(run_dir('unreviewed'),
+      'terms_comparison.json')))
+})
+
 test_that('only final Stand metadata changes; approval and raw bytes persist', {
   local_dir(dynamic_test_root())
   reference = terms_test_archive('reference', terms_test_page())
